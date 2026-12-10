@@ -1,0 +1,481 @@
+import {
+  DialogButton,
+  Dropdown,
+  Focusable,
+  PanelSection,
+  PanelSectionRow,
+  SliderField,
+  staticClasses,
+} from "@decky/ui";
+import { callable, definePlugin, toaster, useQuickAccessVisible } from "@decky/api";
+import { useCallback, useEffect, useRef, useState, FC, CSSProperties } from "react";
+import {
+  FaBackward,
+  FaForward,
+  FaMusic,
+  FaPause,
+  FaPlay,
+  FaRandom,
+  FaRedo,
+  FaStepBackward,
+  FaStepForward,
+  FaVolumeDown,
+  FaSpotify,
+  FaYoutube,
+  FaApple,
+} from "react-icons/fa";
+
+// ---------- backend calls ----------
+
+type Player = { id: string; name: string };
+type State = {
+  players: Player[];
+  active: string | null;
+  fetched_at: number;
+  status?: "Playing" | "Paused" | "Stopped";
+  title?: string;
+  artist?: string;
+  album?: string;
+  art?: string;
+  length?: number; // µs
+  position?: number; // µs
+  track_id?: string;
+  volume?: number | null;
+  shuffle?: boolean | null;
+  loop?: "None" | "Track" | "Playlist" | null;
+  can_seek?: boolean;
+  can_next?: boolean;
+  can_prev?: boolean;
+};
+type Service = { key: string; label: string; app_id: string };
+
+const getState = callable<[], State>("get_state");
+const selectPlayer = callable<[string], boolean>("select_player");
+const playPause = callable<[], boolean>("play_pause");
+const nextTrack = callable<[], boolean>("next");
+const prevTrack = callable<[], boolean>("previous");
+const seek = callable<[number], boolean>("seek");
+const setVolume = callable<[number], boolean>("set_volume");
+const setShuffle = callable<[boolean], boolean>("set_shuffle");
+const setLoop = callable<[string], boolean>("set_loop");
+const getServices = callable<[], Service[]>("get_services");
+const launch = callable<[string], boolean>("launch");
+
+// ---------- helpers ----------
+
+const fmt = (us: number) => {
+  const s = Math.max(0, Math.floor(us / 1_000_000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+const serviceIcon = (key: string) =>
+  key === "spotify" ? <FaSpotify /> : key === "ytmusic" ? <FaYoutube /> : key === "apple" ? <FaApple /> : <FaMusic />;
+
+const serviceColor = (key: string) =>
+  key === "spotify" ? "#1DB954" : key === "ytmusic" ? "#FF0033" : key === "apple" ? "#FA2D48" : "#1a9fff";
+
+const accentFor = (name: string) => {
+  const n = name.toLowerCase();
+  if (n.includes("spotify")) return "#1DB954";
+  if (n.includes("youtube") || n.includes("pear")) return "#FF0033";
+  if (n.includes("cider") || n.includes("apple")) return "#FA2D48";
+  return "#1a9fff";
+};
+
+const btn: CSSProperties = {
+  minWidth: 0,
+  width: "100%",
+  height: 40,
+  padding: 0,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  fontSize: 16,
+};
+
+// ---------- UI ----------
+
+const Content: FC = () => {
+  const visible = useQuickAccessVisible();
+  const [state, setState] = useState<State | null>(null);
+  const [services, setServices] = useState<Service[]>([]);
+  const [now, setNow] = useState(Date.now());
+  const [vol, setVol] = useState<number | null>(null);
+  const volTimer = useRef<number | undefined>();
+  const fetchedLocal = useRef(Date.now());
+
+  const refresh = useCallback(async () => {
+    try {
+      const s = await getState();
+      fetchedLocal.current = Date.now();
+      setState(s);
+    } catch (e) {
+      console.error("[Now Playing]", e);
+    }
+  }, []);
+
+  // Poll fast while the sidebar is open, slowly otherwise.
+  useEffect(() => {
+    refresh();
+    const id = window.setInterval(refresh, visible === false ? 5000 : 1000);
+    return () => window.clearInterval(id);
+  }, [visible, refresh]);
+
+  // Smooth progress bar between polls.
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    getServices().then(setServices).catch(() => setServices([]));
+  }, []);
+
+  const act = async (fn: () => Promise<boolean>) => {
+    await fn();
+    setTimeout(refresh, 150);
+  };
+
+  const hasTrack = !!state?.active && !!(state?.title || state?.artist);
+  const playing = state?.status === "Playing";
+  const activeName = state?.players.find((p) => p.id === state.active)?.name ?? "";
+  const accent = accentFor(activeName);
+
+  const length = state?.length ?? 0;
+  const basePos = state?.position ?? 0;
+  const pos = Math.min(length || Infinity, basePos + (playing ? (now - fetchedLocal.current) * 1000 : 0));
+  const pct = length > 0 ? Math.min(100, (pos / length) * 100) : 0;
+
+  const loopNext = (l?: string | null) => (l === "None" ? "Playlist" : l === "Playlist" ? "Track" : "None");
+
+  return (
+    <>
+      {/* ---- Now playing card ---- */}
+      <PanelSection>
+        <div
+          style={{
+            position: "relative",
+            borderRadius: 14,
+            overflow: "hidden",
+            background: "#0e141b",
+            boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
+          }}
+        >
+          {hasTrack && state?.art && (
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                backgroundImage: `url("${state.art}")`,
+                backgroundSize: "cover",
+                backgroundPosition: "center",
+                filter: "blur(28px) brightness(0.45) saturate(1.4)",
+                transform: "scale(1.4)",
+              }}
+            />
+          )}
+          <div
+            style={{
+              position: "relative",
+              padding: "16px 14px 14px",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+            }}
+          >
+            <div
+              style={{
+                width: 196,
+                height: 196,
+                borderRadius: 10,
+                overflow: "hidden",
+                background: "linear-gradient(135deg, #23303f, #121a23)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                boxShadow: "0 10px 28px rgba(0,0,0,0.55)",
+                transition: "transform 200ms ease",
+                transform: playing ? "scale(1)" : "scale(0.94)",
+              }}
+            >
+              {hasTrack && state?.art ? (
+                <img src={state.art} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              ) : (
+                <FaMusic size={56} color="#3d4b5c" />
+              )}
+            </div>
+
+            <div style={{ marginTop: 12, width: "100%", textAlign: "center" }}>
+              <div
+                style={{
+                  fontSize: 16,
+                  fontWeight: 700,
+                  color: "#fff",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {hasTrack ? state?.title || "Unknown title" : "Nothing playing"}
+              </div>
+              <div
+                style={{
+                  fontSize: 13,
+                  color: "rgba(255,255,255,0.75)",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  marginTop: 2,
+                }}
+              >
+                {hasTrack ? state?.artist : "Start Spotify, YouTube Music or Cider"}
+              </div>
+              {hasTrack && state?.album && (
+                <div
+                  style={{
+                    fontSize: 11,
+                    color: "rgba(255,255,255,0.5)",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    marginTop: 2,
+                  }}
+                >
+                  {state.album}
+                </div>
+              )}
+            </div>
+
+            {hasTrack && length > 0 && (
+              <div style={{ width: "100%", marginTop: 12 }}>
+                <div style={{ height: 4, borderRadius: 2, background: "rgba(255,255,255,0.18)" }}>
+                  <div
+                    style={{
+                      height: "100%",
+                      width: `${pct}%`,
+                      borderRadius: 2,
+                      background: accent,
+                      transition: "width 250ms linear",
+                    }}
+                  />
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    fontSize: 11,
+                    color: "rgba(255,255,255,0.6)",
+                    marginTop: 4,
+                  }}
+                >
+                  <span>{fmt(pos)}</span>
+                  <span>{fmt(length)}</span>
+                </div>
+              </div>
+            )}
+
+            {activeName && (
+              <div
+                style={{
+                  marginTop: 8,
+                  fontSize: 10,
+                  letterSpacing: 1,
+                  textTransform: "uppercase",
+                  color: accent,
+                  fontWeight: 700,
+                }}
+              >
+                {playing ? "▶ " : "❚❚ "}
+                {activeName}
+              </div>
+            )}
+          </div>
+        </div>
+      </PanelSection>
+
+      {/* ---- Controls ---- */}
+      {state?.active && (
+        <PanelSection>
+          <PanelSectionRow>
+            <Focusable style={{ display: "flex", gap: 6 }} flow-children="horizontal">
+              <DialogButton style={btn} disabled={state.can_prev === false} onClick={() => act(prevTrack)}>
+                <FaStepBackward />
+              </DialogButton>
+              <DialogButton
+                style={{ ...btn, background: accent, color: "#fff", fontSize: 18 }}
+                onClick={() => act(playPause)}
+              >
+                {playing ? <FaPause /> : <FaPlay />}
+              </DialogButton>
+              <DialogButton style={btn} disabled={state.can_next === false} onClick={() => act(nextTrack)}>
+                <FaStepForward />
+              </DialogButton>
+            </Focusable>
+          </PanelSectionRow>
+
+          <PanelSectionRow>
+            <Focusable style={{ display: "flex", gap: 6, marginTop: 6 }} flow-children="horizontal">
+              <DialogButton style={btn} disabled={!state.can_seek} onClick={() => act(() => seek(-10))}>
+                <FaBackward size={12} />
+                <span style={{ fontSize: 11, marginLeft: 4 }}>10</span>
+              </DialogButton>
+              {state.shuffle !== null && state.shuffle !== undefined && (
+                <DialogButton
+                  style={{ ...btn, color: state.shuffle ? accent : undefined }}
+                  onClick={() => act(() => setShuffle(!state.shuffle))}
+                >
+                  <FaRandom />
+                </DialogButton>
+              )}
+              {state.loop && (
+                <DialogButton
+                  style={{ ...btn, color: state.loop !== "None" ? accent : undefined }}
+                  onClick={() => act(() => setLoop(loopNext(state.loop)))}
+                >
+                  <FaRedo />
+                  {state.loop === "Track" && <span style={{ fontSize: 10, marginLeft: 3 }}>1</span>}
+                </DialogButton>
+              )}
+              <DialogButton style={btn} disabled={!state.can_seek} onClick={() => act(() => seek(10))}>
+                <span style={{ fontSize: 11, marginRight: 4 }}>10</span>
+                <FaForward size={12} />
+              </DialogButton>
+            </Focusable>
+          </PanelSectionRow>
+
+          {typeof state.volume === "number" && (
+            <PanelSectionRow>
+              <SliderField
+                label="App volume"
+                icon={<FaVolumeDown />}
+                value={vol ?? Math.round(state.volume * 100)}
+                min={0}
+                max={100}
+                step={5}
+                showValue
+                onChange={(v: number) => {
+                  setVol(v);
+                  window.clearTimeout(volTimer.current);
+                  volTimer.current = window.setTimeout(async () => {
+                    await setVolume(v / 100);
+                    setVol(null);
+                    refresh();
+                  }, 200);
+                }}
+              />
+            </PanelSectionRow>
+          )}
+
+          {state.players.length > 1 && (
+            <PanelSectionRow>
+              <Dropdown
+                rgOptions={state.players.map((p) => ({ data: p.id, label: p.name }))}
+                selectedOption={state.active}
+                onChange={async (o) => {
+                  await selectPlayer(o.data as string);
+                  refresh();
+                }}
+              />
+            </PanelSectionRow>
+          )}
+        </PanelSection>
+      )}
+
+      {/* ---- Quick launch ---- */}
+      <PanelSection title="Quick launch">
+        {services.length > 0 ? (
+          <PanelSectionRow>
+            <Focusable style={{ display: "flex", gap: 6 }} flow-children="horizontal">
+              {services.map((s) => (
+                <DialogButton
+                  key={s.key}
+                  style={{ ...btn, height: 52, flexDirection: "column", gap: 3 }}
+                  onClick={async () => {
+                    const ok = await launch(s.app_id);
+                    toaster.toast({
+                      title: ok ? `Opening ${s.label}` : `Couldn't open ${s.label}`,
+                      body: ok ? "It will show up here once it starts playing." : "Check that the app is installed.",
+                      icon: serviceIcon(s.key),
+                    });
+                  }}
+                >
+                  <span style={{ color: serviceColor(s.key), fontSize: 20 }}>{serviceIcon(s.key)}</span>
+                  <span style={{ fontSize: 10 }}>{s.label}</span>
+                </DialogButton>
+              ))}
+            </Focusable>
+          </PanelSectionRow>
+        ) : (
+          <div style={{ fontSize: 12, color: "#8b929a", padding: "0 0 8px" }}>
+            Install Spotify, YouTube Music or Cider (Apple Music) from Discover in Desktop Mode and they'll appear
+            here. Any app that's playing music is picked up automatically.
+          </div>
+        )}
+      </PanelSection>
+    </>
+  );
+};
+
+// ---------- own icon in the main Quick Access sidebar ----------
+
+const TAB_ID = 0x4e50_4c59; // "NPLY": unlikely to clash with other tabs
+
+type TabsHook = {
+  tabs: { id: number }[];
+  add: (tab: { id: number; title: any; content: any; icon: any }) => void;
+  removeById: (id: number) => void;
+};
+
+const getTabsHook = (): TabsHook | null => {
+  const hook = (window as any).__TABS_HOOK_INSTANCE;
+  if (hook && Array.isArray(hook.tabs) && typeof hook.add === "function" && typeof hook.removeById === "function") {
+    return hook as TabsHook;
+  }
+  return null;
+};
+
+const SidebarTab: FC = () => (
+  <div style={{ display: "flex", flexDirection: "column" }}>
+    <div className={staticClasses.Title} style={{ padding: "0 16px", marginBottom: 4 }}>
+      Now Playing
+    </div>
+    <Content />
+  </div>
+);
+
+let addedTab = false;
+let retryTimer: number | undefined;
+
+const addSidebarTab = (attempt = 0) => {
+  const hook = getTabsHook();
+  if (!hook) {
+    // Decky may not be ready yet right after boot; try again for ~30s.
+    if (attempt < 30) retryTimer = window.setTimeout(() => addSidebarTab(attempt + 1), 1000);
+    return;
+  }
+  if (hook.tabs.some((t) => t.id === TAB_ID)) hook.removeById(TAB_ID);
+  hook.add({
+    id: TAB_ID,
+    title: null,
+    content: <SidebarTab />,
+    icon: <FaMusic />,
+  });
+  addedTab = true;
+};
+
+export default definePlugin(() => {
+  addSidebarTab();
+
+  return {
+    name: "Now Playing",
+    titleView: <div className={staticClasses.Title}>Now Playing</div>,
+    // Still available inside Decky's menu too, in case the sidebar icon can't be added.
+    content: <Content />,
+    icon: <FaMusic />,
+    onDismount() {
+      window.clearTimeout(retryTimer);
+      if (addedTab) getTabsHook()?.removeById(TAB_ID);
+      addedTab = false;
+    },
+  };
+});

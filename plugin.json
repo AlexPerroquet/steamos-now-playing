@@ -1,0 +1,11 @@
+{
+  "name": "Now Playing",
+  "author": "Alexandre Sauvé de Guise",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["music", "media", "spotify"],
+    "description": "Control Spotify, YouTube Music or Apple Music (Cider) from the Quick Access Menu, with cover art.",
+    "image": ""
+  }
+}

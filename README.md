@@ -1,0 +1,32 @@
+# Now Playing for SteamOS
+
+Adds a music icon to the Quick Access sidebar (the "..." button) with cover art,
+play/pause, next/previous, ±10 s, shuffle, repeat, app volume and quick-launch
+buttons for Spotify, YouTube Music and Apple Music (Cider).
+
+Works with any app that's playing music: Spotify, YouTube Music desktop apps,
+Cider, and browsers playing YouTube Music or Apple Music on the web.
+
+## How it's built
+- `bin/now-playing-backend`: Rust (zbus). Stays running and keeps one D-Bus
+  connection open. About 1.5 ms per refresh. Static enough to run on any SteamOS (glibc 2.30+).
+- `main.py`: a ~100-line relay that Decky needs to talk to the binary.
+- `dist/index.js`: the sidebar panel (Steam's UI is a web page, so this part has to be React).
+
+## Install
+1. Download `now-playing.zip` onto the handheld (Desktop Mode → Downloads is easiest).
+2. Game Mode → `...` → Decky (plug icon) → gear icon → turn on **Developer mode**.
+3. Open the **Developer** section → **Install Plugin from ZIP** → pick the file.
+4. Close and reopen the `...` menu: a ♪ icon appears in the sidebar.
+   The panel is also still available inside the Decky plug menu as a fallback.
+
+## Rebuild from source
+    cd backend && cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.31
+    cp target/x86_64-unknown-linux-gnu/release/backend ../bin/now-playing-backend
+    cd .. && npm install && npm run build
+
+## Known limits
+- Spotify on Linux doesn't report the play position, so its progress bar may sit at 0:00.
+- The sidebar icon uses Decky's internal tab hook. A future Decky update could break it;
+  the panel would still show up inside the Decky menu.
+- Quick launch opens the app in the background. Some apps want you to sign in once in Desktop Mode first.
