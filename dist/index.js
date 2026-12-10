@@ -88,6 +88,8 @@ function FaYoutube (props) {
   return GenIcon({"attr":{"viewBox":"0 0 384 512"},"child":[{"tag":"path","attr":{"d":"M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"},"child":[]}]})(props);
 }function FaVolumeDown (props) {
   return GenIcon({"attr":{"viewBox":"0 0 384 512"},"child":[{"tag":"path","attr":{"d":"M215.03 72.04L126.06 161H24c-13.26 0-24 10.74-24 24v144c0 13.25 10.74 24 24 24h102.06l88.97 88.95c15.03 15.03 40.97 4.47 40.97-16.97V89.02c0-21.47-25.96-31.98-40.97-16.98zm123.2 108.08c-11.58-6.33-26.19-2.16-32.61 9.45-6.39 11.61-2.16 26.2 9.45 32.61C327.98 229.28 336 242.62 336 257c0 14.38-8.02 27.72-20.92 34.81-11.61 6.41-15.84 21-9.45 32.61 6.43 11.66 21.05 15.8 32.61 9.45 28.23-15.55 45.77-45 45.77-76.88s-17.54-61.32-45.78-76.87z"},"child":[]}]})(props);
+}function FaSyncAlt (props) {
+  return GenIcon({"attr":{"viewBox":"0 0 512 512"},"child":[{"tag":"path","attr":{"d":"M370.72 133.28C339.458 104.008 298.888 87.962 255.848 88c-77.458.068-144.328 53.178-162.791 126.85-1.344 5.363-6.122 9.15-11.651 9.15H24.103c-7.498 0-13.194-6.807-11.807-14.176C33.933 94.924 134.813 8 256 8c66.448 0 126.791 26.136 171.315 68.685L463.03 40.97C478.149 25.851 504 36.559 504 57.941V192c0 13.255-10.745 24-24 24H345.941c-21.382 0-32.09-25.851-16.971-40.971l41.75-41.749zM32 296h134.059c21.382 0 32.09 25.851 16.971 40.971l-41.75 41.75c31.262 29.273 71.835 45.319 114.876 45.28 77.418-.07 144.315-53.144 162.787-126.849 1.344-5.363 6.122-9.15 11.651-9.15h57.304c7.498 0 13.194 6.807 11.807 14.176C478.067 417.076 377.187 504 256 504c-66.448 0-126.791-26.136-171.315-68.685L48.97 471.03C33.851 486.149 8 475.441 8 454.059V320c0-13.255 10.745-24 24-24z"},"child":[]}]})(props);
 }function FaStepForward (props) {
   return GenIcon({"attr":{"viewBox":"0 0 448 512"},"child":[{"tag":"path","attr":{"d":"M384 44v424c0 6.6-5.4 12-12 12h-48c-6.6 0-12-5.4-12-12V291.6l-195.5 181C95.9 489.7 64 475.4 64 448V64c0-27.4 31.9-41.7 52.5-24.6L312 219.3V44c0-6.6 5.4-12 12-12h48c6.6 0 12 5.4 12 12z"},"child":[]}]})(props);
 }function FaStepBackward (props) {
@@ -119,6 +121,48 @@ const setShuffle = callable("set_shuffle");
 const setLoop = callable("set_loop");
 const getServices = callable("get_services");
 const launch = callable("launch");
+const getUpdateInfo = callable("get_update_info");
+const checkForUpdates = callable("check_for_updates");
+const setAutoUpdate = callable("set_auto_update");
+const restartDecky = callable("restart_decky");
+const UpdateSection = () => {
+    const [info, setInfo] = SP_REACT.useState(null);
+    const announced = SP_REACT.useRef(false);
+    SP_REACT.useEffect(() => {
+        const load = () => getUpdateInfo()
+            .then((i) => {
+            setInfo(i);
+            if (i.status === "installed" && !announced.current) {
+                announced.current = true;
+                toaster.toast({ title: "Now Playing updated", body: i.message, icon: window.SP_REACT.createElement(FaSyncAlt, null) });
+            }
+        })
+            .catch(() => { });
+        load();
+        const id = window.setInterval(load, 3000);
+        return () => window.clearInterval(id);
+    }, []);
+    if (!info)
+        return null;
+    const busy = info.status === "checking" || info.status === "downloading";
+    const statusText = info.status === "checking" ? "Checking GitHub…"
+        : info.status === "downloading" ? `Downloading v${info.latest}…`
+            : info.status === "up_to_date" ? "Up to date"
+                : info.status === "available" ? `v${info.latest} available`
+                    : info.status === "installed" ? info.message
+                        : info.status === "error" ? `Update failed: ${info.message}`
+                            : "";
+    return (window.SP_REACT.createElement(DFL.PanelSection, { title: `Version ${info.current}` },
+        statusText && (window.SP_REACT.createElement("div", { style: { fontSize: 12, color: info.status === "error" ? "#ff8080" : "#8b929a", paddingBottom: 6 } }, statusText)),
+        info.status === "installed" ? (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+            window.SP_REACT.createElement(DFL.ButtonItem, { layout: "below", onClick: () => restartDecky() }, "Restart Decky to finish update"))) : (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+            window.SP_REACT.createElement(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: async () => setInfo(await checkForUpdates()) }, busy ? "Working…" : "Check for updates"))),
+        window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+            window.SP_REACT.createElement(DFL.ToggleField, { label: "Auto-update", description: "Installs new versions from GitHub automatically", checked: info.auto_update, onChange: async (v) => {
+                    await setAutoUpdate(v);
+                    setInfo({ ...info, auto_update: v });
+                } }))));
+};
 // ---------- helpers ----------
 const fmt = (us) => {
     const s = Math.max(0, Math.floor(us / 1000000));
@@ -329,7 +373,8 @@ const Content = () => {
                     });
                 } },
                 window.SP_REACT.createElement("span", { style: { color: serviceColor(s.key), fontSize: 20 } }, serviceIcon(s.key)),
-                window.SP_REACT.createElement("span", { style: { fontSize: 10 } }, s.label))))))) : (window.SP_REACT.createElement("div", { style: { fontSize: 12, color: "#8b929a", padding: "0 0 8px" } }, "Install Spotify, YouTube Music or Cider (Apple Music) from Discover in Desktop Mode and they'll appear here. Any app that's playing music is picked up automatically.")))));
+                window.SP_REACT.createElement("span", { style: { fontSize: 10 } }, s.label))))))) : (window.SP_REACT.createElement("div", { style: { fontSize: 12, color: "#8b929a", padding: "0 0 8px" } }, "Install Spotify, YouTube Music or Cider (Apple Music) from Discover in Desktop Mode and they'll appear here. Any app that's playing music is picked up automatically."))),
+        window.SP_REACT.createElement(UpdateSection, null)));
 };
 // ---------- own icon in the main Quick Access sidebar ----------
 const TAB_ID = 1313885273; // "NPLY": unlikely to clash with other tabs

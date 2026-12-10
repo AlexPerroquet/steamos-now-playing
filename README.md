@@ -22,6 +22,14 @@ Cider, and browsers playing YouTube Music or Apple Music on the web.
 4. Close and reopen the `...` menu: a ♪ icon appears in the sidebar.
    The panel is also still available inside the Decky plug menu as a fallback.
 
+## Auto-update
+The plugin checks this repo's GitHub Releases one minute after startup and then
+every 6 hours. When a newer version is out, it downloads the zip, checks its
+SHA-256 checksum, installs it, and shows a **Restart Decky to finish update** button.
+You can turn auto-update off, or check right away, at the bottom of the panel.
+(This is why the plugin asks Decky for root: it has to write to its own folder.
+The music part still runs as your normal user.)
+
 ## Rebuild from source
     cd backend && cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.31
     cp target/x86_64-unknown-linux-gnu/release/backend ../bin/now-playing-backend

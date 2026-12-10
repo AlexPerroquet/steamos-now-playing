@@ -1,7 +1,7 @@
 {
   "name": "Now Playing",
   "author": "Alexandre Sauvé de Guise",
-  "flags": [],
+  "flags": ["root"],
   "api_version": 1,
   "publish": {
     "tags": ["music", "media", "spotify"],

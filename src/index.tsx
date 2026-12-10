@@ -5,6 +5,8 @@ import {
   PanelSection,
   PanelSectionRow,
   SliderField,
+  ToggleField,
+  ButtonItem,
   staticClasses,
 } from "@decky/ui";
 import { callable, definePlugin, toaster, useQuickAccessVisible } from "@decky/api";
@@ -23,6 +25,7 @@ import {
   FaSpotify,
   FaYoutube,
   FaApple,
+  FaSyncAlt,
 } from "react-icons/fa";
 
 // ---------- backend calls ----------
@@ -60,6 +63,84 @@ const setShuffle = callable<[boolean], boolean>("set_shuffle");
 const setLoop = callable<[string], boolean>("set_loop");
 const getServices = callable<[], Service[]>("get_services");
 const launch = callable<[string], boolean>("launch");
+
+type UpdateInfo = {
+  current: string;
+  latest: string | null;
+  status: "idle" | "checking" | "up_to_date" | "available" | "downloading" | "installed" | "error";
+  message: string;
+  auto_update: boolean;
+};
+const getUpdateInfo = callable<[], UpdateInfo>("get_update_info");
+const checkForUpdates = callable<[], UpdateInfo>("check_for_updates");
+const setAutoUpdate = callable<[boolean], boolean>("set_auto_update");
+const restartDecky = callable<[], boolean>("restart_decky");
+
+const UpdateSection: FC = () => {
+  const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const announced = useRef(false);
+
+  useEffect(() => {
+    const load = () =>
+      getUpdateInfo()
+        .then((i) => {
+          setInfo(i);
+          if (i.status === "installed" && !announced.current) {
+            announced.current = true;
+            toaster.toast({ title: "Now Playing updated", body: i.message, icon: <FaSyncAlt /> });
+          }
+        })
+        .catch(() => {});
+    load();
+    const id = window.setInterval(load, 3000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  if (!info) return null;
+  const busy = info.status === "checking" || info.status === "downloading";
+  const statusText =
+    info.status === "checking" ? "Checking GitHub…"
+    : info.status === "downloading" ? `Downloading v${info.latest}…`
+    : info.status === "up_to_date" ? "Up to date"
+    : info.status === "available" ? `v${info.latest} available`
+    : info.status === "installed" ? info.message
+    : info.status === "error" ? `Update failed: ${info.message}`
+    : "";
+
+  return (
+    <PanelSection title={`Version ${info.current}`}>
+      {statusText && (
+        <div style={{ fontSize: 12, color: info.status === "error" ? "#ff8080" : "#8b929a", paddingBottom: 6 }}>
+          {statusText}
+        </div>
+      )}
+      {info.status === "installed" ? (
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => restartDecky()}>
+            Restart Decky to finish update
+          </ButtonItem>
+        </PanelSectionRow>
+      ) : (
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={busy} onClick={async () => setInfo(await checkForUpdates())}>
+            {busy ? "Working…" : "Check for updates"}
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+      <PanelSectionRow>
+        <ToggleField
+          label="Auto-update"
+          description="Installs new versions from GitHub automatically"
+          checked={info.auto_update}
+          onChange={async (v: boolean) => {
+            await setAutoUpdate(v);
+            setInfo({ ...info, auto_update: v });
+          }}
+        />
+      </PanelSectionRow>
+    </PanelSection>
+  );
+};
 
 // ---------- helpers ----------
 
@@ -412,6 +493,8 @@ const Content: FC = () => {
           </div>
         )}
       </PanelSection>
+
+      <UpdateSection />
     </>
   );
 };

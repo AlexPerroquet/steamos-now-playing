@@ -7,4 +7,5 @@
 - Cover art with blurred background, title, artist, album and progress bar.
 - Play/pause, previous/next, ±10 s, shuffle, repeat, app volume, player picker.
 - Quick launch for Spotify, YouTube Music and Apple Music (Cider).
+- Auto-update from GitHub Releases, with checksum check and an on/off switch.
 - Rust backend with a persistent D-Bus connection (~1.5 ms per refresh).

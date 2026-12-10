@@ -43,6 +43,7 @@ jobs:
           cp -r main.py plugin.json package.json README.md LICENSE CHANGELOG.md bin pkg/now-playing/
           cp dist/index.js pkg/now-playing/dist/
           cd pkg && zip -qr "../now-playing-${GITHUB_REF_NAME}.zip" now-playing
+          cd .. && sha256sum "now-playing-${GITHUB_REF_NAME}.zip" > "now-playing-${GITHUB_REF_NAME}.zip.sha256"
 
       - name: Publish release
         env:
@@ -50,8 +51,8 @@ jobs:
         run: |
           NOTES=$(awk "/^## \\[${GITHUB_REF_NAME#v}\\]/{f=1;next} /^## \\[/{f=0} f" CHANGELOG.md)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "now-playing-${GITHUB_REF_NAME}.zip" --clobber
+            gh release upload "$GITHUB_REF_NAME" "now-playing-${GITHUB_REF_NAME}.zip" "now-playing-${GITHUB_REF_NAME}.zip.sha256" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "now-playing-${GITHUB_REF_NAME}.zip" \
+            gh release create "$GITHUB_REF_NAME" "now-playing-${GITHUB_REF_NAME}.zip" "now-playing-${GITHUB_REF_NAME}.zip.sha256" \
               --title "Now Playing ${GITHUB_REF_NAME}" --notes "${NOTES:-Release ${GITHUB_REF_NAME}}"
           fi
