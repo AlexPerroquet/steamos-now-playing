@@ -1,0 +1,10 @@
+# Changelog
+
+## [0.1.0] - 2026-12-10
+
+- First release.
+- Own ♪ icon in the SteamOS Quick Access sidebar (also available inside the Decky menu).
+- Cover art with blurred background, title, artist, album and progress bar.
+- Play/pause, previous/next, ±10 s, shuffle, repeat, app volume, player picker.
+- Quick launch for Spotify, YouTube Music and Apple Music (Cider).
+- Rust backend with a persistent D-Bus connection (~1.5 ms per refresh).

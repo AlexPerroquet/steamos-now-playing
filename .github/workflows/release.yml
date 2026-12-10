@@ -1,0 +1,57 @@
+name: Release
+
+# Push a tag like v0.2.0 to build and publish a versioned release.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the version in package.json
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG=$(node -p "require('./package.json').version")
+          CARGO=$(grep -m1 '^version' backend/Cargo.toml | cut -d'"' -f2)
+          echo "tag=$TAG package.json=$PKG Cargo.toml=$CARGO"
+          [ "$TAG" = "$PKG" ] && [ "$TAG" = "$CARGO" ] || { echo "::error::Version mismatch. Run: ./scripts/bump-version.sh $TAG"; exit 1; }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build sidebar panel
+        run: npm ci && npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust backend (glibc 2.31 baseline, runs on any SteamOS)
+        run: |
+          pip install ziglang
+          cargo install --locked cargo-zigbuild
+          cd backend && cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.31
+          mkdir -p ../bin && cp target/x86_64-unknown-linux-gnu/release/backend ../bin/now-playing-backend
+          chmod +x ../bin/now-playing-backend
+
+      - name: Package
+        run: |
+          mkdir -p pkg/now-playing/dist
+          cp -r main.py plugin.json package.json README.md LICENSE CHANGELOG.md bin pkg/now-playing/
+          cp dist/index.js pkg/now-playing/dist/
+          cd pkg && zip -qr "../now-playing-${GITHUB_REF_NAME}.zip" now-playing
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES=$(awk "/^## \\[${GITHUB_REF_NAME#v}\\]/{f=1;next} /^## \\[/{f=0} f" CHANGELOG.md)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "now-playing-${GITHUB_REF_NAME}.zip" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "now-playing-${GITHUB_REF_NAME}.zip" \
+              --title "Now Playing ${GITHUB_REF_NAME}" --notes "${NOTES:-Release ${GITHUB_REF_NAME}}"
+          fi

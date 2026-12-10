@@ -1,5 +1,7 @@
 # Now Playing for SteamOS
 
+[![Latest release](https://img.shields.io/github/v/release/AlexPerroquet/steamos-now-playing)](https://github.com/AlexPerroquet/steamos-now-playing/releases/latest)
+
 Adds a music icon to the Quick Access sidebar (the "..." button) with cover art,
 play/pause, next/previous, ±10 s, shuffle, repeat, app volume and quick-launch
 buttons for Spotify, YouTube Music and Apple Music (Cider).
@@ -14,7 +16,7 @@ Cider, and browsers playing YouTube Music or Apple Music on the web.
 - `dist/index.js`: the sidebar panel (Steam's UI is a web page, so this part has to be React).
 
 ## Install
-1. Download `now-playing.zip` onto the handheld (Desktop Mode → Downloads is easiest).
+1. Download the newest `now-playing-vX.Y.Z.zip` from [Releases](https://github.com/AlexPerroquet/steamos-now-playing/releases/latest) onto the handheld (Desktop Mode → Downloads is easiest).
 2. Game Mode → `...` → Decky (plug icon) → gear icon → turn on **Developer mode**.
 3. Open the **Developer** section → **Install Plugin from ZIP** → pick the file.
 4. Close and reopen the `...` menu: a ♪ icon appears in the sidebar.
@@ -30,3 +32,13 @@ Cider, and browsers playing YouTube Music or Apple Music on the web.
 - The sidebar icon uses Decky's internal tab hook. A future Decky update could break it;
   the panel would still show up inside the Decky menu.
 - Quick launch opens the app in the background. Some apps want you to sign in once in Desktop Mode first.
+
+## Releasing a new version
+Every release has its own version number (`vMAJOR.MINOR.PATCH`), kept in sync in
+`package.json`, `backend/Cargo.toml` and `CHANGELOG.md`.
+
+    ./scripts/bump-version.sh 0.2.0
+    git push && git push --tags
+
+Pushing the tag builds everything on GitHub and publishes `now-playing-v0.2.0.zip`
+as a release. The build stops if the tag and the version numbers don't match.
