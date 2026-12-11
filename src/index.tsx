@@ -95,7 +95,7 @@ const shortcutGameId = (id: number) => ((BigInt(id) << 32n) | 0x02000000n).toStr
 
 // Game Mode only shows windows that Steam launched, so each music app gets a
 // Steam shortcut (created once, repaired on every open) that runs it through
-// bin/launch-music.sh, which forces X11 and logs errors.
+// the plugin's own native binary (--launch), which forces X11 and logs errors.
 const getLauncherPath = callable<[], string>("get_launcher_path");
 type LaunchStatus = { running: boolean; log: string };
 const getLaunchStatus = callable<[string], LaunchStatus>("launch_status");
@@ -105,9 +105,12 @@ const configureShortcut = (id: number, name: string, launcher: string, appId: st
   SteamClient.Apps.SetShortcutName(id, name);
   SteamClient.Apps.SetShortcutExe(id, `"${launcher}"`);
   SteamClient.Apps.SetShortcutStartDir(id, `"${dir}"`);
-  SteamClient.Apps.SetAppLaunchOptions(id, appId);
+  // Recent Steam versions push non-Steam shortcuts through Proton, which can't
+  // run Linux apps. A launch-option command placed before %command% runs on the
+  // real system *instead of* Proton (the "#" turns the rest into a comment).
+  SteamClient.Apps.SetAppLaunchOptions(id, `"${launcher}" --launch ${appId} # %command%`);
   try {
-    SteamClient.Apps.SpecifyCompatTool(id, ""); // never run these through Proton
+    SteamClient.Apps.SpecifyCompatTool(id, "");
   } catch (e) {
     console.warn("[Now Playing] couldn't clear compat tool", e);
   }
@@ -118,11 +121,13 @@ const ensureShortcut = async (a: CatalogApp): Promise<number> => {
   const launcher = await getLauncherPath();
   let id = await getShortcutId(a.key);
   if (!id || !overviewOf(id)) {
-    id = (await SteamClient.Apps.AddShortcut(name, `"${launcher}"`, a.app_id, "")) as number;
+    const dir = launcher.slice(0, launcher.lastIndexOf("/") + 1);
+    id = (await SteamClient.Apps.AddShortcut(name, `"${launcher}"`, `"${dir}"`, "")) as number;
     await saveShortcutId(a.key, id);
-    await sleep(300);
+    await sleep(500);
   }
   configureShortcut(id, name, launcher, a.app_id);
+  await sleep(200);
   return id;
 };
 

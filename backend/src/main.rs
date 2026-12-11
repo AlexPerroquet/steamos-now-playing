@@ -379,7 +379,64 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// `now-playing-backend --launch <flatpak-app-id>`: used as the Steam shortcut
+/// so the music app starts natively (a real Linux program, never Proton) and in
+/// X11 mode, which Chromium/Electron apps need in Game Mode. Anything after the
+/// app id (for example `# %command%` from the launch options) is ignored.
+fn launch_mode(args: &[String]) -> i32 {
+    let Some(app) = args.get(2) else { return 2 };
+    if app.is_empty() || !app.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') {
+        return 2;
+    }
+    let log_path = format!("/tmp/now-playing-{app}.log");
+    if std::fs::metadata(&log_path).map(|m| m.len() > 200_000).unwrap_or(false) {
+        let _ = std::fs::write(&log_path, b"");
+    }
+    let mut log = match std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+        Ok(f) => f,
+        Err(_) => return 1,
+    };
+    let now = || {
+        Command::new("date").arg("+%F %T").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    };
+    let flatpak = std::env::var("FLATPAK").unwrap_or_else(|_| "/usr/bin/flatpak".into());
+    let _ = writeln!(log, "=== {} starting {app}", now());
+    let _ = writeln!(
+        log,
+        "DISPLAY={} WAYLAND_DISPLAY={} flatpak={} proton={}",
+        std::env::var("DISPLAY").unwrap_or_else(|_| "unset".into()),
+        std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "unset".into()),
+        if std::path::Path::new(&flatpak).exists() { "found" } else { "MISSING" },
+        if std::env::var_os("STEAM_COMPAT_DATA_PATH").is_some() { "yes" } else { "no" },
+    );
+    let out = log.try_clone().map(Stdio::from).unwrap_or(Stdio::null());
+    let err = log.try_clone().map(Stdio::from).unwrap_or(Stdio::null());
+    let mut cmd = Command::new(&flatpak);
+    cmd.args(["run", "--nosocket=wayland", "--socket=x11", app.as_str(), "--ozone-platform=x11"])
+        .env_remove("WAYLAND_DISPLAY")
+        .env("ELECTRON_OZONE_PLATFORM_HINT", "x11")
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err);
+    if std::env::var_os("DISPLAY").is_none() {
+        cmd.env("DISPLAY", ":0");
+    }
+    let code = match cmd.status() {
+        Ok(st) => st.code().unwrap_or(1),
+        Err(e) => {
+            let _ = writeln!(log, "could not start flatpak: {e}");
+            127
+        }
+    };
+    let _ = writeln!(log, "=== {} {app} exited with code {code}", now());
+    code
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--launch") {
+        std::process::exit(launch_mode(&args));
+    }
     let mut backend = Backend::new();
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();

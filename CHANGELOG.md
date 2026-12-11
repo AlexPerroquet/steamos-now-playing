@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.3] - 2026-12-11
+
+- Fixed: apps failed with "flatpak: No such file or directory" because recent Steam versions run non-Steam shortcuts through Proton. Shortcuts now start the plugin's own native launcher through the launch options, which runs before (and instead of) Proton. Existing shortcuts are repaired the next time you tap Open.
+- The launch log now says whether Steam tried to use Proton.
+
 ## [0.3.2] - 2026-12-11
 
 - The last launch error now stays visible under each app, even after the sidebar closes while the app starts.

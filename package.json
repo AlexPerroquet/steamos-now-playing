@@ -1,6 +1,6 @@
 {
   "name": "now-playing",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Now Playing: Spotify / YouTube Music / Apple Music (Cider) controls with cover art in the Quick Access Menu",
   "type": "module",
   "scripts": {

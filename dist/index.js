@@ -137,7 +137,7 @@ const overviewOf = (id) => {
 const shortcutGameId = (id) => ((BigInt(id) << 32n) | 0x02000000n).toString();
 // Game Mode only shows windows that Steam launched, so each music app gets a
 // Steam shortcut (created once, repaired on every open) that runs it through
-// bin/launch-music.sh, which forces X11 and logs errors.
+// the plugin's own native binary (--launch), which forces X11 and logs errors.
 const getLauncherPath = callable("get_launcher_path");
 const getLaunchStatus = callable("launch_status");
 const configureShortcut = (id, name, launcher, appId) => {
@@ -145,9 +145,12 @@ const configureShortcut = (id, name, launcher, appId) => {
     SteamClient.Apps.SetShortcutName(id, name);
     SteamClient.Apps.SetShortcutExe(id, `"${launcher}"`);
     SteamClient.Apps.SetShortcutStartDir(id, `"${dir}"`);
-    SteamClient.Apps.SetAppLaunchOptions(id, appId);
+    // Recent Steam versions push non-Steam shortcuts through Proton, which can't
+    // run Linux apps. A launch-option command placed before %command% runs on the
+    // real system *instead of* Proton (the "#" turns the rest into a comment).
+    SteamClient.Apps.SetAppLaunchOptions(id, `"${launcher}" --launch ${appId} # %command%`);
     try {
-        SteamClient.Apps.SpecifyCompatTool(id, ""); // never run these through Proton
+        SteamClient.Apps.SpecifyCompatTool(id, "");
     }
     catch (e) {
         console.warn("[Now Playing] couldn't clear compat tool", e);
@@ -158,11 +161,13 @@ const ensureShortcut = async (a) => {
     const launcher = await getLauncherPath();
     let id = await getShortcutId(a.key);
     if (!id || !overviewOf(id)) {
-        id = (await SteamClient.Apps.AddShortcut(name, `"${launcher}"`, a.app_id, ""));
+        const dir = launcher.slice(0, launcher.lastIndexOf("/") + 1);
+        id = (await SteamClient.Apps.AddShortcut(name, `"${launcher}"`, `"${dir}"`, ""));
         await saveShortcutId(a.key, id);
-        await sleep(300);
+        await sleep(500);
     }
     configureShortcut(id, name, launcher, a.app_id);
+    await sleep(200);
     return id;
 };
 const openThroughSteam = async (a) => {

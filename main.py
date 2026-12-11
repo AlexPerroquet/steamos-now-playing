@@ -45,7 +45,7 @@ FLATHUB_REPO = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 
 PLUGIN_DIR = os.path.dirname(os.path.realpath(__file__))
 BIN = os.path.join(PLUGIN_DIR, "bin", "now-playing-backend")
-LAUNCHER = os.path.join(PLUGIN_DIR, "bin", "launch-music.sh")
+LAUNCHER = BIN  # the Rust binary doubles as the native app launcher (--launch)
 APP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 SETTINGS = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
 
