@@ -122,6 +122,52 @@ const setLoop = callable("set_loop");
 const launch = callable("launch");
 const getCatalog = callable("get_catalog");
 const installApp = callable("install_app");
+const getShortcutId = callable("get_shortcut");
+const saveShortcutId = callable("save_shortcut");
+const markOpened = callable("mark_opened");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const overviewOf = (id) => {
+    try {
+        return appStore?.GetAppOverviewByAppID?.(id) ?? null;
+    }
+    catch {
+        return null;
+    }
+};
+const shortcutGameId = (id) => ((BigInt(id) << 32n) | 0x02000000n).toString();
+// Game Mode only shows windows that Steam launched, so each music app gets a
+// Steam shortcut (created once, reused afterwards) and is started through it.
+const ensureShortcut = async (a) => {
+    const saved = await getShortcutId(a.key);
+    if (saved && overviewOf(saved))
+        return saved;
+    const name = a.key === "apple" ? "Apple Music (Cider)" : a.label;
+    const exe = '"/usr/bin/flatpak"';
+    const args = `run ${a.app_id}`;
+    const id = await SteamClient.Apps.AddShortcut(name, exe, '"/usr/bin/"', args);
+    SteamClient.Apps.SetShortcutName(id, name);
+    SteamClient.Apps.SetShortcutExe(id, exe);
+    SteamClient.Apps.SetShortcutStartDir(id, '"/usr/bin/"');
+    SteamClient.Apps.SetAppLaunchOptions(id, args);
+    await saveShortcutId(a.key, id);
+    return id;
+};
+const openThroughSteam = async (a) => {
+    try {
+        const id = await ensureShortcut(a);
+        let overview = overviewOf(id);
+        for (let i = 0; !overview && i < 20; i++) {
+            await sleep(150);
+            overview = overviewOf(id);
+        }
+        SteamClient.Apps.RunGame(overview?.m_gameid ?? shortcutGameId(id), "", -1, 100);
+        return true;
+    }
+    catch (e) {
+        console.error("[Now Playing] Steam launch failed, falling back", e);
+        return await launch(a.app_id);
+    }
+};
 const MusicApps = () => {
     const [apps, setApps] = SP_REACT.useState(null);
     const busy = !!apps?.some((a) => a.install?.state === "installing");
@@ -155,6 +201,7 @@ const MusicApps = () => {
         apps.map((a) => {
             const installing = a.install?.state === "installing";
             const pct = a.install?.progress ?? 0;
+            const needsSignIn = a.installed && a.signed_in === false;
             return (window.SP_REACT.createElement(DFL.PanelSectionRow, { key: a.key },
                 window.SP_REACT.createElement(DFL.Focusable, { style: { display: "flex", alignItems: "center", gap: 10, padding: "4px 0" }, "flow-children": "horizontal" },
                     window.SP_REACT.createElement("span", { style: { color: serviceColor(a.key), fontSize: 22, width: 24, display: "flex" } }, serviceIcon(a.key)),
@@ -170,9 +217,13 @@ const MusicApps = () => {
                             ? a.install?.message || "Installing…"
                             : a.install?.state === "error"
                                 ? a.install.message
-                                : a.installed
-                                    ? "Installed"
-                                    : a.note),
+                                : needsSignIn
+                                    ? "Not signed in yet"
+                                    : a.installed
+                                        ? a.signed_in
+                                            ? "Signed in"
+                                            : "Installed"
+                                        : a.note),
                         installing && (window.SP_REACT.createElement("div", { style: { height: 3, borderRadius: 2, background: "rgba(255,255,255,0.15)", marginTop: 4 } },
                             window.SP_REACT.createElement("div", { style: {
                                     height: "100%",
@@ -181,20 +232,36 @@ const MusicApps = () => {
                                     background: serviceColor(a.key),
                                     transition: "width 400ms ease",
                                 } })))),
-                    window.SP_REACT.createElement(DFL.DialogButton, { style: { ...btn, width: 84, height: 34, fontSize: 13 }, disabled: installing || (!a.installed && busy), onClick: async () => {
+                    window.SP_REACT.createElement(DFL.DialogButton, { style: {
+                            ...btn,
+                            width: 84,
+                            height: 34,
+                            fontSize: 13,
+                            ...(needsSignIn ? { background: serviceColor(a.key), color: "#fff" } : {}),
+                        }, disabled: installing || (!a.installed && busy), onClick: async () => {
                             if (a.installed) {
-                                const ok = await launch(a.app_id);
+                                const ok = await openThroughSteam(a);
+                                await markOpened(a.key);
                                 toaster.toast({
-                                    title: ok ? `Opening ${a.label}` : `Couldn't open ${a.label}`,
-                                    body: ok ? "It will show up here once it starts playing." : "Try opening it from Desktop Mode once.",
+                                    title: !ok
+                                        ? `Couldn't open ${a.label}`
+                                        : needsSignIn
+                                            ? `Sign in to ${a.label}`
+                                            : `Opening ${a.label}`,
+                                    body: !ok
+                                        ? "Try opening it from Desktop Mode once."
+                                        : needsSignIn
+                                            ? "Sign in in the app window, start some music, then press the Steam button to come back."
+                                            : "Press the Steam button to get back to your game. The music keeps playing.",
                                     icon: serviceIcon(a.key),
                                 });
+                                setTimeout(load, 3000);
                             }
                             else {
                                 await installApp(a.key);
                                 load();
                             }
-                        } }, installing ? `${pct}%` : a.installed ? "Open" : "Install"))));
+                        } }, installing ? `${pct}%` : !a.installed ? "Install" : needsSignIn ? "Sign in" : "Open"))));
         }),
         window.SP_REACT.createElement("div", { style: { fontSize: 11, color: "#8b929a", padding: "4px 0 8px" } }, "Installed from Flathub. Any app playing music shows up above automatically.")));
 };
@@ -275,6 +342,8 @@ const Content = () => {
     const [vol, setVol] = SP_REACT.useState(null);
     const volTimer = SP_REACT.useRef();
     const fetchedLocal = SP_REACT.useRef(Date.now());
+    const [cardFocused, setCardFocused] = SP_REACT.useState(false);
+    const cardRef = SP_REACT.useRef(null);
     const refresh = SP_REACT.useCallback(async () => {
         try {
             const s = await getState();
@@ -311,95 +380,105 @@ const Content = () => {
     const loopNext = (l) => (l === "None" ? "Playlist" : l === "Playlist" ? "Track" : "None");
     return (window.SP_REACT.createElement(window.SP_REACT.Fragment, null,
         window.SP_REACT.createElement(DFL.PanelSection, null,
-            window.SP_REACT.createElement("div", { style: {
-                    position: "relative",
-                    borderRadius: 14,
-                    overflow: "hidden",
-                    background: "#0e141b",
-                    boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
-                } },
-                hasTrack && state?.art && (window.SP_REACT.createElement("div", { style: {
-                        position: "absolute",
-                        inset: 0,
-                        backgroundImage: `url("${state.art}")`,
-                        backgroundSize: "cover",
-                        backgroundPosition: "center",
-                        filter: "blur(28px) brightness(0.45) saturate(1.4)",
-                        transform: "scale(1.4)",
-                    } })),
-                window.SP_REACT.createElement("div", { style: {
+            window.SP_REACT.createElement(DFL.Focusable, { noFocusRing: true, onActivate: () => {
+                    if (state?.active)
+                        act(playPause);
+                }, onGamepadFocus: () => {
+                    setCardFocused(true);
+                    cardRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+                }, onGamepadBlur: () => setCardFocused(false) },
+                window.SP_REACT.createElement("div", { ref: cardRef, style: {
                         position: "relative",
-                        padding: "16px 14px 14px",
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "center",
+                        borderRadius: 14,
+                        overflow: "hidden",
+                        background: "#0e141b",
+                        boxShadow: cardFocused
+                            ? `0 0 0 2px ${accent}, 0 6px 20px rgba(0,0,0,0.45)`
+                            : "0 6px 20px rgba(0,0,0,0.45)",
+                        transition: "box-shadow 150ms ease",
                     } },
+                    hasTrack && state?.art && (window.SP_REACT.createElement("div", { style: {
+                            position: "absolute",
+                            inset: 0,
+                            backgroundImage: `url("${state.art}")`,
+                            backgroundSize: "cover",
+                            backgroundPosition: "center",
+                            filter: "blur(28px) brightness(0.45) saturate(1.4)",
+                            transform: "scale(1.4)",
+                        } })),
                     window.SP_REACT.createElement("div", { style: {
-                            width: 196,
-                            height: 196,
-                            borderRadius: 10,
-                            overflow: "hidden",
-                            background: "linear-gradient(135deg, #23303f, #121a23)",
+                            position: "relative",
+                            padding: "16px 14px 14px",
                             display: "flex",
+                            flexDirection: "column",
                             alignItems: "center",
-                            justifyContent: "center",
-                            boxShadow: "0 10px 28px rgba(0,0,0,0.55)",
-                            transition: "transform 200ms ease",
-                            transform: playing ? "scale(1)" : "scale(0.94)",
-                        } }, hasTrack && state?.art ? (window.SP_REACT.createElement("img", { src: state.art, style: { width: "100%", height: "100%", objectFit: "cover" } })) : (window.SP_REACT.createElement(FaMusic, { size: 56, color: "#3d4b5c" }))),
-                    window.SP_REACT.createElement("div", { style: { marginTop: 12, width: "100%", textAlign: "center" } },
-                        window.SP_REACT.createElement("div", { style: {
-                                fontSize: 16,
-                                fontWeight: 700,
-                                color: "#fff",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                            } }, hasTrack ? state?.title || "Unknown title" : "Nothing playing"),
-                        window.SP_REACT.createElement("div", { style: {
-                                fontSize: 13,
-                                color: "rgba(255,255,255,0.75)",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                marginTop: 2,
-                            } }, hasTrack ? state?.artist : "Start Spotify, YouTube Music or Cider"),
-                        hasTrack && state?.album && (window.SP_REACT.createElement("div", { style: {
-                                fontSize: 11,
-                                color: "rgba(255,255,255,0.5)",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                marginTop: 2,
-                            } }, state.album))),
-                    hasTrack && length > 0 && (window.SP_REACT.createElement("div", { style: { width: "100%", marginTop: 12 } },
-                        window.SP_REACT.createElement("div", { style: { height: 4, borderRadius: 2, background: "rgba(255,255,255,0.18)" } },
-                            window.SP_REACT.createElement("div", { style: {
-                                    height: "100%",
-                                    width: `${pct}%`,
-                                    borderRadius: 2,
-                                    background: accent,
-                                    transition: "width 250ms linear",
-                                } })),
-                        window.SP_REACT.createElement("div", { style: {
-                                display: "flex",
-                                justifyContent: "space-between",
-                                fontSize: 11,
-                                color: "rgba(255,255,255,0.6)",
-                                marginTop: 4,
-                            } },
-                            window.SP_REACT.createElement("span", null, fmt(pos)),
-                            window.SP_REACT.createElement("span", null, fmt(length))))),
-                    activeName && (window.SP_REACT.createElement("div", { style: {
-                            marginTop: 8,
-                            fontSize: 10,
-                            letterSpacing: 1,
-                            textTransform: "uppercase",
-                            color: accent,
-                            fontWeight: 700,
                         } },
-                        playing ? "▶ " : "❚❚ ",
-                        activeName))))),
+                        window.SP_REACT.createElement("div", { style: {
+                                width: 196,
+                                height: 196,
+                                borderRadius: 10,
+                                overflow: "hidden",
+                                background: "linear-gradient(135deg, #23303f, #121a23)",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                boxShadow: "0 10px 28px rgba(0,0,0,0.55)",
+                                transition: "transform 200ms ease",
+                                transform: playing ? "scale(1)" : "scale(0.94)",
+                            } }, hasTrack && state?.art ? (window.SP_REACT.createElement("img", { src: state.art, style: { width: "100%", height: "100%", objectFit: "cover" } })) : (window.SP_REACT.createElement(FaMusic, { size: 56, color: "#3d4b5c" }))),
+                        window.SP_REACT.createElement("div", { style: { marginTop: 12, width: "100%", textAlign: "center" } },
+                            window.SP_REACT.createElement("div", { style: {
+                                    fontSize: 16,
+                                    fontWeight: 700,
+                                    color: "#fff",
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                } }, hasTrack ? state?.title || "Unknown title" : "Nothing playing"),
+                            window.SP_REACT.createElement("div", { style: {
+                                    fontSize: 13,
+                                    color: "rgba(255,255,255,0.75)",
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    marginTop: 2,
+                                } }, hasTrack ? state?.artist : "Start Spotify, YouTube Music or Cider"),
+                            hasTrack && state?.album && (window.SP_REACT.createElement("div", { style: {
+                                    fontSize: 11,
+                                    color: "rgba(255,255,255,0.5)",
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    marginTop: 2,
+                                } }, state.album))),
+                        hasTrack && length > 0 && (window.SP_REACT.createElement("div", { style: { width: "100%", marginTop: 12 } },
+                            window.SP_REACT.createElement("div", { style: { height: 4, borderRadius: 2, background: "rgba(255,255,255,0.18)" } },
+                                window.SP_REACT.createElement("div", { style: {
+                                        height: "100%",
+                                        width: `${pct}%`,
+                                        borderRadius: 2,
+                                        background: accent,
+                                        transition: "width 250ms linear",
+                                    } })),
+                            window.SP_REACT.createElement("div", { style: {
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    fontSize: 11,
+                                    color: "rgba(255,255,255,0.6)",
+                                    marginTop: 4,
+                                } },
+                                window.SP_REACT.createElement("span", null, fmt(pos)),
+                                window.SP_REACT.createElement("span", null, fmt(length))))),
+                        activeName && (window.SP_REACT.createElement("div", { style: {
+                                marginTop: 8,
+                                fontSize: 10,
+                                letterSpacing: 1,
+                                textTransform: "uppercase",
+                                color: accent,
+                                fontWeight: 700,
+                            } },
+                            playing ? "▶ " : "❚❚ ",
+                            activeName)))))),
         state?.active && (window.SP_REACT.createElement(DFL.PanelSection, null,
             window.SP_REACT.createElement(DFL.PanelSectionRow, null,
                 window.SP_REACT.createElement(DFL.Focusable, { style: { display: "flex", gap: 6 }, "flow-children": "horizontal" },

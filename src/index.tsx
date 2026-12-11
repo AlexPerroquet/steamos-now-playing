@@ -72,9 +72,59 @@ type CatalogApp = {
   installed: boolean;
   note: string;
   install: InstallState;
+  signed_in: boolean | null; // null = can't tell
 };
 const getCatalog = callable<[], CatalogApp[]>("get_catalog");
 const installApp = callable<[string], boolean>("install_app");
+const getShortcutId = callable<[string], number | null>("get_shortcut");
+const saveShortcutId = callable<[string, number], boolean>("save_shortcut");
+const markOpened = callable<[string], boolean>("mark_opened");
+
+declare const SteamClient: any;
+declare const appStore: any;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const overviewOf = (id: number) => {
+  try {
+    return appStore?.GetAppOverviewByAppID?.(id) ?? null;
+  } catch {
+    return null;
+  }
+};
+const shortcutGameId = (id: number) => ((BigInt(id) << 32n) | 0x02000000n).toString();
+
+// Game Mode only shows windows that Steam launched, so each music app gets a
+// Steam shortcut (created once, reused afterwards) and is started through it.
+const ensureShortcut = async (a: CatalogApp): Promise<number> => {
+  const saved = await getShortcutId(a.key);
+  if (saved && overviewOf(saved)) return saved;
+  const name = a.key === "apple" ? "Apple Music (Cider)" : a.label;
+  const exe = '"/usr/bin/flatpak"';
+  const args = `run ${a.app_id}`;
+  const id: number = await SteamClient.Apps.AddShortcut(name, exe, '"/usr/bin/"', args);
+  SteamClient.Apps.SetShortcutName(id, name);
+  SteamClient.Apps.SetShortcutExe(id, exe);
+  SteamClient.Apps.SetShortcutStartDir(id, '"/usr/bin/"');
+  SteamClient.Apps.SetAppLaunchOptions(id, args);
+  await saveShortcutId(a.key, id);
+  return id;
+};
+
+const openThroughSteam = async (a: CatalogApp): Promise<boolean> => {
+  try {
+    const id = await ensureShortcut(a);
+    let overview = overviewOf(id);
+    for (let i = 0; !overview && i < 20; i++) {
+      await sleep(150);
+      overview = overviewOf(id);
+    }
+    SteamClient.Apps.RunGame(overview?.m_gameid ?? shortcutGameId(id), "", -1, 100);
+    return true;
+  } catch (e) {
+    console.error("[Now Playing] Steam launch failed, falling back", e);
+    return await launch(a.app_id);
+  }
+};
 
 const MusicApps: FC = () => {
   const [apps, setApps] = useState<CatalogApp[] | null>(null);
@@ -112,6 +162,7 @@ const MusicApps: FC = () => {
       {apps.map((a) => {
         const installing = a.install?.state === "installing";
         const pct = a.install?.progress ?? 0;
+        const needsSignIn = a.installed && a.signed_in === false;
         return (
           <PanelSectionRow key={a.key}>
             <Focusable
@@ -136,9 +187,13 @@ const MusicApps: FC = () => {
                     ? a.install?.message || "Installing…"
                     : a.install?.state === "error"
                       ? a.install.message
-                      : a.installed
-                        ? "Installed"
-                        : a.note}
+                      : needsSignIn
+                        ? "Not signed in yet"
+                        : a.installed
+                          ? a.signed_in
+                            ? "Signed in"
+                            : "Installed"
+                          : a.note}
                 </div>
                 {installing && (
                   <div style={{ height: 3, borderRadius: 2, background: "rgba(255,255,255,0.15)", marginTop: 4 }}>
@@ -155,23 +210,39 @@ const MusicApps: FC = () => {
                 )}
               </div>
               <DialogButton
-                style={{ ...btn, width: 84, height: 34, fontSize: 13 }}
+                style={{
+                  ...btn,
+                  width: 84,
+                  height: 34,
+                  fontSize: 13,
+                  ...(needsSignIn ? { background: serviceColor(a.key), color: "#fff" } : {}),
+                }}
                 disabled={installing || (!a.installed && busy)}
                 onClick={async () => {
                   if (a.installed) {
-                    const ok = await launch(a.app_id);
+                    const ok = await openThroughSteam(a);
+                    await markOpened(a.key);
                     toaster.toast({
-                      title: ok ? `Opening ${a.label}` : `Couldn't open ${a.label}`,
-                      body: ok ? "It will show up here once it starts playing." : "Try opening it from Desktop Mode once.",
+                      title: !ok
+                        ? `Couldn't open ${a.label}`
+                        : needsSignIn
+                          ? `Sign in to ${a.label}`
+                          : `Opening ${a.label}`,
+                      body: !ok
+                        ? "Try opening it from Desktop Mode once."
+                        : needsSignIn
+                          ? "Sign in in the app window, start some music, then press the Steam button to come back."
+                          : "Press the Steam button to get back to your game. The music keeps playing.",
                       icon: serviceIcon(a.key),
                     });
+                    setTimeout(load, 3000);
                   } else {
                     await installApp(a.key);
                     load();
                   }
                 }}
               >
-                {installing ? `${pct}%` : a.installed ? "Open" : "Install"}
+                {installing ? `${pct}%` : !a.installed ? "Install" : needsSignIn ? "Sign in" : "Open"}
               </DialogButton>
             </Focusable>
           </PanelSectionRow>
@@ -303,6 +374,8 @@ const Content: FC = () => {
   const [vol, setVol] = useState<number | null>(null);
   const volTimer = useRef<number | undefined>();
   const fetchedLocal = useRef(Date.now());
+  const [cardFocused, setCardFocused] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -349,13 +422,28 @@ const Content: FC = () => {
     <>
       {/* ---- Now playing card ---- */}
       <PanelSection>
+        <Focusable
+          noFocusRing
+          onActivate={() => {
+            if (state?.active) act(playPause);
+          }}
+          onGamepadFocus={() => {
+            setCardFocused(true);
+            cardRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+          }}
+          onGamepadBlur={() => setCardFocused(false)}
+        >
         <div
+          ref={cardRef}
           style={{
             position: "relative",
             borderRadius: 14,
             overflow: "hidden",
             background: "#0e141b",
-            boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
+            boxShadow: cardFocused
+              ? `0 0 0 2px ${accent}, 0 6px 20px rgba(0,0,0,0.45)`
+              : "0 6px 20px rgba(0,0,0,0.45)",
+            transition: "box-shadow 150ms ease",
           }}
         >
           {hasTrack && state?.art && (
@@ -488,6 +576,7 @@ const Content: FC = () => {
             )}
           </div>
         </div>
+        </Focusable>
       </PanelSection>
 
       {/* ---- Controls ---- */}

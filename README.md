@@ -31,7 +31,9 @@ Cider, and browsers playing YouTube Music or Apple Music on the web.
 | Apple Music | Cider (paid, needs an Apple Music subscription) | `sh.cider.Cider` |
 
 Apps are installed system-wide, the same way Discover installs them, so they also
-show up in Desktop Mode. Sign in once after installing.
+show up in Desktop Mode. The first time you open one, the plugin adds it to your
+Steam library as a non-Steam shortcut, because Game Mode only shows windows that
+Steam launched. Apps that aren't signed in show a **Sign in** button.
 
 ## Auto-update
 The plugin checks this repo's GitHub Releases one minute after startup and then

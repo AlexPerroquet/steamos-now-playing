@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0] - 2026-12-10
+
+- Fixed: Open didn't show the app in Game Mode. Apps now open through Steam (a shortcut is added to your library once per app), so the window appears; press the Steam button to get back to your game while the music keeps playing.
+- New: apps that aren't signed in show a "Sign in" button that opens them so you can log in.
+- Fixed: the panel couldn't scroll back up to the cover art with the controller. The cover card is now selectable, and pressing A on it plays/pauses.
+
 ## [0.2.0] - 2026-12-10
 
 - New: install Spotify, YouTube Music (YTMDesktop) and Apple Music (Cider) right from the panel, with a progress bar.

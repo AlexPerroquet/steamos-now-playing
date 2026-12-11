@@ -118,6 +118,60 @@ def _save_settings(s: dict):
         json.dump(s, f)
 
 
+# Signed-in detection. Only names and markers are read, never values.
+LOGIN_COOKIES = {
+    "ytmusic": ("SAPISID", "__Secure-3PSID", "__Secure-1PSID"),
+    "apple": ("media-user-token",),
+}
+
+
+def _app_data_dir(flathub_id: str):
+    u = _user()
+    home = u.pw_dir if u else os.path.expanduser("~")
+    return os.path.join(home, ".var", "app", flathub_id)
+
+
+def _cookie_names(db_path: str, wanted) -> bool:
+    import sqlite3
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = os.path.join(tmp, "c.db")
+        shutil.copy2(db_path, copy)  # the app may have the original locked
+        con = sqlite3.connect(f"file:{copy}?mode=ro", uri=True)
+        try:
+            q = "SELECT 1 FROM cookies WHERE name IN (%s) LIMIT 1" % ",".join("?" * len(wanted))
+            return con.execute(q, wanted).fetchone() is not None
+        finally:
+            con.close()
+
+
+def _signed_in(key: str, flathub_id: str, opened: bool):
+    """True = signed in, False = not yet, None = can't tell."""
+    base = _app_data_dir(flathub_id)
+    if not os.path.isdir(base):
+        return False
+    try:
+        if key == "spotify":
+            prefs = os.path.join(base, "config", "spotify", "prefs")
+            if not os.path.exists(prefs):
+                return False
+            with open(prefs, errors="ignore") as f:
+                txt = f.read()
+            return "autologin.username" in txt or "autologin.canonical_username" in txt
+        wanted = LOGIN_COOKIES.get(key)
+        if wanted:
+            base_depth = base.rstrip("/").count("/")
+            for root, dirs, files in os.walk(base):
+                if root.count("/") - base_depth >= 6:
+                    dirs[:] = []
+                dirs[:] = [d for d in dirs if "cache" not in d.lower()]
+                if "Cookies" in files and _cookie_names(os.path.join(root, "Cookies"), wanted):
+                    return True
+    except Exception as e:
+        decky.logger.debug(f"sign-in check for {key} failed: {e}")
+    # No proof either way: ask to sign in until the app has been opened once.
+    return None if opened else False
+
+
 def _system_env() -> dict:
     env = dict(os.environ)
     env.pop("LD_LIBRARY_PATH", None)  # Decky's bundled libs break system tools
@@ -297,17 +351,38 @@ class Plugin:
 
     async def get_catalog(self):
         installed = {s["key"]: s for s in (await self._req("get_services") or [])}
+        opened = _load_settings().get("opened", {})
         out = []
         for c in CATALOG:
             found = installed.get(c["key"])
             inst = self.installs.get(c["flathub_id"])
+            is_installed = bool(found) or (inst or {}).get("state") == "done"
+            app_id = found["app_id"] if found else c["flathub_id"]
+            signed = ((await asyncio.to_thread(_signed_in, c["key"], app_id, bool(opened.get(c["key"]))))
+                      if is_installed else None)
             out.append({
                 **c,
-                "installed": bool(found) or (inst or {}).get("state") == "done",
-                "app_id": found["app_id"] if found else c["flathub_id"],
+                "installed": is_installed,
+                "app_id": app_id,
                 "install": inst,
+                "signed_in": signed,
             })
         return out
+
+    async def get_shortcut(self, key: str):
+        return _load_settings().get("shortcuts", {}).get(key)
+
+    async def save_shortcut(self, key: str, app_id: int):
+        s = _load_settings()
+        s.setdefault("shortcuts", {})[key] = int(app_id)
+        _save_settings(s)
+        return True
+
+    async def mark_opened(self, key: str):
+        s = _load_settings()
+        s.setdefault("opened", {})[key] = True
+        _save_settings(s)
+        return True
 
     async def install_app(self, key: str):
         entry = next((c for c in CATALOG if c["key"] == key), None)
