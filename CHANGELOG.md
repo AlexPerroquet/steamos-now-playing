@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1] - 2026-12-10
+
+- Fixed: the ♪ and Decky plug icons duplicated in the sidebar every time it reopened.
+- Fixed: blurry, doubled text when scrolling the panel (caused by the stacked copies).
+- Copies left over from v0.1.0 are cleaned up automatically after updating.
+
 ## [0.1.0] - 2026-12-10
 
 - First release.

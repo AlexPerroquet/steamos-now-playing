@@ -385,9 +385,61 @@ const getTabsHook = () => {
     }
     return null;
 };
-const SidebarTab = () => (window.SP_REACT.createElement("div", { style: { display: "flex", flexDirection: "column" } },
+const SidebarTab = () => {
+    SP_REACT.useEffect(() => {
+        if (hasDuplicateTabs())
+            resetDeckyTabs();
+    }, []);
+    return window.SP_REACT.createElement(SidebarTabBody, null);
+};
+const SidebarTabBody = () => (window.SP_REACT.createElement("div", { style: { display: "flex", flexDirection: "column" } },
     window.SP_REACT.createElement("div", { className: DFL.staticClasses.Title, style: { padding: "0 16px", marginBottom: 4 } }, "Now Playing"),
     window.SP_REACT.createElement(Content, null)));
+// Decky only re-adds its sidebar tabs when the number it expects differs from
+// what's on screen, and then appends ALL of them without removing the old ones.
+// Adding a tab after the sidebar has rendered once therefore duplicates every
+// Decky tab on each redraw. Clearing Decky's entries from Steam's live tab
+// list makes Decky rebuild it exactly once, cleanly.
+const findLiveTabArrays = () => {
+    const found = new Set();
+    try {
+        const rootEl = document.getElementById("root");
+        const root = rootEl && DFL.getReactRoot(rootEl);
+        if (!root)
+            return [];
+        const stack = [root];
+        let visited = 0;
+        while (stack.length && visited < 30000) {
+            const node = stack.pop();
+            visited++;
+            for (const props of [node?.memoizedProps, node?.pendingProps]) {
+                const tabs = props?.tabs;
+                if (Array.isArray(tabs) && tabs.some((t) => t?.decky === true))
+                    found.add(tabs);
+            }
+            if (node?.sibling)
+                stack.push(node.sibling);
+            if (node?.child)
+                stack.push(node.child);
+        }
+    }
+    catch (e) {
+        console.error("[Now Playing] tab scan failed", e);
+    }
+    return [...found];
+};
+const resetDeckyTabs = () => {
+    for (const tabs of findLiveTabArrays()) {
+        for (let i = tabs.length - 1; i >= 0; i--) {
+            if (tabs[i]?.decky === true)
+                tabs.splice(i, 1);
+        }
+    }
+};
+const hasDuplicateTabs = () => findLiveTabArrays().some((tabs) => {
+    const keys = tabs.filter((t) => t?.decky).map((t) => String(t.key));
+    return new Set(keys).size !== keys.length;
+});
 let addedTab = false;
 let retryTimer;
 const addSidebarTab = (attempt = 0) => {
@@ -398,14 +450,14 @@ const addSidebarTab = (attempt = 0) => {
             retryTimer = window.setTimeout(() => addSidebarTab(attempt + 1), 1000);
         return;
     }
-    if (hook.tabs.some((t) => t.id === TAB_ID))
-        hook.removeById(TAB_ID);
+    hook.removeById(TAB_ID); // never register twice
     hook.add({
         id: TAB_ID,
         title: null,
         content: window.SP_REACT.createElement(SidebarTab, null),
         icon: window.SP_REACT.createElement(FaMusic, null),
     });
+    resetDeckyTabs();
     addedTab = true;
 };
 var index = definePlugin(() => {
@@ -418,8 +470,10 @@ var index = definePlugin(() => {
         icon: window.SP_REACT.createElement(FaMusic, null),
         onDismount() {
             window.clearTimeout(retryTimer);
-            if (addedTab)
+            if (addedTab) {
                 getTabsHook()?.removeById(TAB_ID);
+                resetDeckyTabs();
+            }
             addedTab = false;
         },
     };
