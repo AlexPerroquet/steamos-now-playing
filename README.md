@@ -4,7 +4,8 @@
 
 Adds a music icon to the Quick Access sidebar (the "..." button) with cover art,
 play/pause, next/previous, ±10 s, shuffle, repeat, app volume and quick-launch
-buttons for Spotify, YouTube Music and Apple Music (Cider).
+buttons for Spotify, YouTube Music and Apple Music (Cider), which you can also
+install from the panel in one tap (from Flathub, like Discover does).
 
 Works with any app that's playing music: Spotify, YouTube Music desktop apps,
 Cider, and browsers playing YouTube Music or Apple Music on the web.
@@ -21,6 +22,16 @@ Cider, and browsers playing YouTube Music or Apple Music on the web.
 3. Open the **Developer** section → **Install Plugin from ZIP** → pick the file.
 4. Close and reopen the `...` menu: a ♪ icon appears in the sidebar.
    The panel is also still available inside the Decky plug menu as a fallback.
+
+## Music apps
+| Service | App installed | Flathub ID |
+|---|---|---|
+| Spotify | Spotify (community package of the official app) | `com.spotify.Client` |
+| YouTube Music | YTMDesktop (free) | `app.ytmdesktop.ytmdesktop` |
+| Apple Music | Cider (paid, needs an Apple Music subscription) | `sh.cider.Cider` |
+
+Apps are installed system-wide, the same way Discover installs them, so they also
+show up in Desktop Mode. Sign in once after installing.
 
 ## Auto-update
 The plugin checks this repo's GitHub Releases one minute after startup and then

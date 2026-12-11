@@ -32,6 +32,17 @@ ALLOWED_DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 CHECK_EVERY = 6 * 60 * 60  # seconds
 FIRST_CHECK_DELAY = 60
 
+# Music apps the plugin can install from Flathub (only these IDs, nothing else).
+CATALOG = [
+    {"key": "spotify", "label": "Spotify", "flathub_id": "com.spotify.Client",
+     "note": "Free or Premium account"},
+    {"key": "ytmusic", "label": "YouTube Music", "flathub_id": "app.ytmdesktop.ytmdesktop",
+     "note": "YTMDesktop, free"},
+    {"key": "apple", "label": "Apple Music", "flathub_id": "sh.cider.Cider",
+     "note": "Cider, paid app + Apple Music subscription"},
+]
+FLATHUB_REPO = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+
 PLUGIN_DIR = os.path.dirname(os.path.realpath(__file__))
 BIN = os.path.join(PLUGIN_DIR, "bin", "now-playing-backend")
 SETTINGS = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
@@ -107,7 +118,16 @@ def _save_settings(s: dict):
         json.dump(s, f)
 
 
+def _system_env() -> dict:
+    env = dict(os.environ)
+    env.pop("LD_LIBRARY_PATH", None)  # Decky's bundled libs break system tools
+    env.setdefault("PATH", "/usr/bin:/bin")
+    return env
+
+
 class Plugin:
+    installs = {}          # flathub id -> {"state", "progress", "message"}
+    install_lock = None
     proc = None
     lock = None
     ids = itertools.count(1)
@@ -272,6 +292,86 @@ class Plugin:
         subprocess.Popen(["systemctl", "restart", "plugin_loader"], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
+
+    # ---------- installing music apps ----------
+
+    async def get_catalog(self):
+        installed = {s["key"]: s for s in (await self._req("get_services") or [])}
+        out = []
+        for c in CATALOG:
+            found = installed.get(c["key"])
+            inst = self.installs.get(c["flathub_id"])
+            out.append({
+                **c,
+                "installed": bool(found) or (inst or {}).get("state") == "done",
+                "app_id": found["app_id"] if found else c["flathub_id"],
+                "install": inst,
+            })
+        return out
+
+    async def install_app(self, key: str):
+        entry = next((c for c in CATALOG if c["key"] == key), None)
+        if not entry:
+            return False
+        fid = entry["flathub_id"]
+        if (self.installs.get(fid) or {}).get("state") == "installing":
+            return True
+        self.installs[fid] = {"state": "installing", "progress": 0, "message": "Waiting…"}
+        asyncio.get_event_loop().create_task(self._install(fid))
+        return True
+
+    async def _install(self, fid: str):
+        if self.install_lock is None:
+            self.install_lock = asyncio.Lock()
+        async with self.install_lock:
+            state = self.installs[fid]
+            state["message"] = "Connecting to Flathub…"
+            env = _system_env()
+            try:
+                add = await asyncio.create_subprocess_exec(
+                    "flatpak", "remote-add", "--system", "--if-not-exists", "flathub", FLATHUB_REPO,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, env=env)
+                await add.wait()
+
+                proc = await asyncio.create_subprocess_exec(
+                    "flatpak", "install", "--system", "-y", "--noninteractive", "flathub", fid,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env)
+                buf, last = "", ""
+                while True:
+                    chunk = await proc.stdout.read(512)
+                    if not chunk:
+                        break
+                    buf += chunk.decode(errors="ignore")
+                    parts = re.split(r"[\r\n]", buf)
+                    buf = parts.pop()
+                    for line in parts:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        last = line
+                        step = re.search(r"Installing (\d+)/(\d+)", line)
+                        if step:
+                            cur, total = int(step.group(1)), max(1, int(step.group(2)))
+                            state["message"] = f"Downloading part {cur} of {total}…"
+                        pct = re.findall(r"(\d{1,3})%", line)
+                        if pct:
+                            p = min(100, int(pct[-1]))
+                            if step:  # overall progress across all parts
+                                p = int(((cur - 1) * 100 + p) / total)
+                            state["progress"] = max(state["progress"], p)
+                        elif "already installed" in line.lower():
+                            state["message"] = "Already installed"
+                rc = await proc.wait()
+                if rc == 0:
+                    self.installs[fid] = {"state": "done", "progress": 100, "message": "Installed"}
+                    decky.logger.info(f"Installed {fid}")
+                else:
+                    self.installs[fid] = {"state": "error", "progress": 0,
+                                          "message": (last or f"flatpak exited with {rc}")[:160]}
+                    decky.logger.error(f"Install of {fid} failed: {last}")
+            except Exception as e:
+                self.installs[fid] = {"state": "error", "progress": 0, "message": str(e)[:160]}
+                decky.logger.error(f"Install of {fid} failed: {e}")
 
     async def get_state(self):
         return await self._req("get_state") or {"players": [], "active": None, "fetched_at": 0}

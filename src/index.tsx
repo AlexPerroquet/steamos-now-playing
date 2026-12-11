@@ -51,7 +51,6 @@ type State = {
   can_next?: boolean;
   can_prev?: boolean;
 };
-type Service = { key: string; label: string; app_id: string };
 
 const getState = callable<[], State>("get_state");
 const selectPlayer = callable<[string], boolean>("select_player");
@@ -62,8 +61,128 @@ const seek = callable<[number], boolean>("seek");
 const setVolume = callable<[number], boolean>("set_volume");
 const setShuffle = callable<[boolean], boolean>("set_shuffle");
 const setLoop = callable<[string], boolean>("set_loop");
-const getServices = callable<[], Service[]>("get_services");
 const launch = callable<[string], boolean>("launch");
+
+type InstallState = { state: "installing" | "done" | "error"; progress: number; message: string } | null;
+type CatalogApp = {
+  key: string;
+  label: string;
+  flathub_id: string;
+  app_id: string;
+  installed: boolean;
+  note: string;
+  install: InstallState;
+};
+const getCatalog = callable<[], CatalogApp[]>("get_catalog");
+const installApp = callable<[string], boolean>("install_app");
+
+const MusicApps: FC = () => {
+  const [apps, setApps] = useState<CatalogApp[] | null>(null);
+  const busy = !!apps?.some((a) => a.install?.state === "installing");
+  const prevStates = useRef<Record<string, string | undefined>>({});
+
+  const load = useCallback(async () => {
+    try {
+      const list = await getCatalog();
+      for (const a of list) {
+        const before = prevStates.current[a.key];
+        const now = a.install?.state;
+        if (before === "installing" && now === "done")
+          toaster.toast({ title: `${a.label} installed`, body: "Tap Open to start it.", icon: serviceIcon(a.key) });
+        if (before === "installing" && now === "error")
+          toaster.toast({ title: `Couldn't install ${a.label}`, body: a.install?.message || "", icon: serviceIcon(a.key) });
+        prevStates.current[a.key] = now;
+      }
+      setApps(list);
+    } catch {
+      setApps([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const id = window.setInterval(load, busy ? 1500 : 10000);
+    return () => window.clearInterval(id);
+  }, [busy, load]);
+
+  if (!apps) return null;
+
+  return (
+    <PanelSection title="Music apps">
+      {apps.map((a) => {
+        const installing = a.install?.state === "installing";
+        const pct = a.install?.progress ?? 0;
+        return (
+          <PanelSectionRow key={a.key}>
+            <Focusable
+              style={{ display: "flex", alignItems: "center", gap: 10, padding: "4px 0" }}
+              flow-children="horizontal"
+            >
+              <span style={{ color: serviceColor(a.key), fontSize: 22, width: 24, display: "flex" }}>
+                {serviceIcon(a.key)}
+              </span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14, color: "#fff" }}>{a.label}</div>
+                <div
+                  style={{
+                    fontSize: 11,
+                    color: a.install?.state === "error" ? "#ff8080" : "#8b929a",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {installing
+                    ? a.install?.message || "Installing…"
+                    : a.install?.state === "error"
+                      ? a.install.message
+                      : a.installed
+                        ? "Installed"
+                        : a.note}
+                </div>
+                {installing && (
+                  <div style={{ height: 3, borderRadius: 2, background: "rgba(255,255,255,0.15)", marginTop: 4 }}>
+                    <div
+                      style={{
+                        height: "100%",
+                        width: `${Math.max(3, pct)}%`,
+                        borderRadius: 2,
+                        background: serviceColor(a.key),
+                        transition: "width 400ms ease",
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+              <DialogButton
+                style={{ ...btn, width: 84, height: 34, fontSize: 13 }}
+                disabled={installing || (!a.installed && busy)}
+                onClick={async () => {
+                  if (a.installed) {
+                    const ok = await launch(a.app_id);
+                    toaster.toast({
+                      title: ok ? `Opening ${a.label}` : `Couldn't open ${a.label}`,
+                      body: ok ? "It will show up here once it starts playing." : "Try opening it from Desktop Mode once.",
+                      icon: serviceIcon(a.key),
+                    });
+                  } else {
+                    await installApp(a.key);
+                    load();
+                  }
+                }}
+              >
+                {installing ? `${pct}%` : a.installed ? "Open" : "Install"}
+              </DialogButton>
+            </Focusable>
+          </PanelSectionRow>
+        );
+      })}
+      <div style={{ fontSize: 11, color: "#8b929a", padding: "4px 0 8px" }}>
+        Installed from Flathub. Any app playing music shows up above automatically.
+      </div>
+    </PanelSection>
+  );
+};
 
 type UpdateInfo = {
   current: string;
@@ -180,7 +299,6 @@ const btn: CSSProperties = {
 const Content: FC = () => {
   const visible = useQuickAccessVisible();
   const [state, setState] = useState<State | null>(null);
-  const [services, setServices] = useState<Service[]>([]);
   const [now, setNow] = useState(Date.now());
   const [vol, setVol] = useState<number | null>(null);
   const volTimer = useRef<number | undefined>();
@@ -209,9 +327,6 @@ const Content: FC = () => {
     return () => window.clearInterval(id);
   }, []);
 
-  useEffect(() => {
-    getServices().then(setServices).catch(() => setServices([]));
-  }, []);
 
   const act = async (fn: () => Promise<boolean>) => {
     await fn();
@@ -463,37 +578,7 @@ const Content: FC = () => {
         </PanelSection>
       )}
 
-      {/* ---- Quick launch ---- */}
-      <PanelSection title="Quick launch">
-        {services.length > 0 ? (
-          <PanelSectionRow>
-            <Focusable style={{ display: "flex", gap: 6 }} flow-children="horizontal">
-              {services.map((s) => (
-                <DialogButton
-                  key={s.key}
-                  style={{ ...btn, height: 52, flexDirection: "column", gap: 3 }}
-                  onClick={async () => {
-                    const ok = await launch(s.app_id);
-                    toaster.toast({
-                      title: ok ? `Opening ${s.label}` : `Couldn't open ${s.label}`,
-                      body: ok ? "It will show up here once it starts playing." : "Check that the app is installed.",
-                      icon: serviceIcon(s.key),
-                    });
-                  }}
-                >
-                  <span style={{ color: serviceColor(s.key), fontSize: 20 }}>{serviceIcon(s.key)}</span>
-                  <span style={{ fontSize: 10 }}>{s.label}</span>
-                </DialogButton>
-              ))}
-            </Focusable>
-          </PanelSectionRow>
-        ) : (
-          <div style={{ fontSize: 12, color: "#8b929a", padding: "0 0 8px" }}>
-            Install Spotify, YouTube Music or Cider (Apple Music) from Discover in Desktop Mode and they'll appear
-            here. Any app that's playing music is picked up automatically.
-          </div>
-        )}
-      </PanelSection>
+      <MusicApps />
 
       <UpdateSection />
     </>

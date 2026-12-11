@@ -119,8 +119,85 @@ const seek = callable("seek");
 const setVolume = callable("set_volume");
 const setShuffle = callable("set_shuffle");
 const setLoop = callable("set_loop");
-const getServices = callable("get_services");
 const launch = callable("launch");
+const getCatalog = callable("get_catalog");
+const installApp = callable("install_app");
+const MusicApps = () => {
+    const [apps, setApps] = SP_REACT.useState(null);
+    const busy = !!apps?.some((a) => a.install?.state === "installing");
+    const prevStates = SP_REACT.useRef({});
+    const load = SP_REACT.useCallback(async () => {
+        try {
+            const list = await getCatalog();
+            for (const a of list) {
+                const before = prevStates.current[a.key];
+                const now = a.install?.state;
+                if (before === "installing" && now === "done")
+                    toaster.toast({ title: `${a.label} installed`, body: "Tap Open to start it.", icon: serviceIcon(a.key) });
+                if (before === "installing" && now === "error")
+                    toaster.toast({ title: `Couldn't install ${a.label}`, body: a.install?.message || "", icon: serviceIcon(a.key) });
+                prevStates.current[a.key] = now;
+            }
+            setApps(list);
+        }
+        catch {
+            setApps([]);
+        }
+    }, []);
+    SP_REACT.useEffect(() => {
+        load();
+        const id = window.setInterval(load, busy ? 1500 : 10000);
+        return () => window.clearInterval(id);
+    }, [busy, load]);
+    if (!apps)
+        return null;
+    return (window.SP_REACT.createElement(DFL.PanelSection, { title: "Music apps" },
+        apps.map((a) => {
+            const installing = a.install?.state === "installing";
+            const pct = a.install?.progress ?? 0;
+            return (window.SP_REACT.createElement(DFL.PanelSectionRow, { key: a.key },
+                window.SP_REACT.createElement(DFL.Focusable, { style: { display: "flex", alignItems: "center", gap: 10, padding: "4px 0" }, "flow-children": "horizontal" },
+                    window.SP_REACT.createElement("span", { style: { color: serviceColor(a.key), fontSize: 22, width: 24, display: "flex" } }, serviceIcon(a.key)),
+                    window.SP_REACT.createElement("div", { style: { flex: 1, minWidth: 0 } },
+                        window.SP_REACT.createElement("div", { style: { fontSize: 14, color: "#fff" } }, a.label),
+                        window.SP_REACT.createElement("div", { style: {
+                                fontSize: 11,
+                                color: a.install?.state === "error" ? "#ff8080" : "#8b929a",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                            } }, installing
+                            ? a.install?.message || "Installing…"
+                            : a.install?.state === "error"
+                                ? a.install.message
+                                : a.installed
+                                    ? "Installed"
+                                    : a.note),
+                        installing && (window.SP_REACT.createElement("div", { style: { height: 3, borderRadius: 2, background: "rgba(255,255,255,0.15)", marginTop: 4 } },
+                            window.SP_REACT.createElement("div", { style: {
+                                    height: "100%",
+                                    width: `${Math.max(3, pct)}%`,
+                                    borderRadius: 2,
+                                    background: serviceColor(a.key),
+                                    transition: "width 400ms ease",
+                                } })))),
+                    window.SP_REACT.createElement(DFL.DialogButton, { style: { ...btn, width: 84, height: 34, fontSize: 13 }, disabled: installing || (!a.installed && busy), onClick: async () => {
+                            if (a.installed) {
+                                const ok = await launch(a.app_id);
+                                toaster.toast({
+                                    title: ok ? `Opening ${a.label}` : `Couldn't open ${a.label}`,
+                                    body: ok ? "It will show up here once it starts playing." : "Try opening it from Desktop Mode once.",
+                                    icon: serviceIcon(a.key),
+                                });
+                            }
+                            else {
+                                await installApp(a.key);
+                                load();
+                            }
+                        } }, installing ? `${pct}%` : a.installed ? "Open" : "Install"))));
+        }),
+        window.SP_REACT.createElement("div", { style: { fontSize: 11, color: "#8b929a", padding: "4px 0 8px" } }, "Installed from Flathub. Any app playing music shows up above automatically.")));
+};
 const getUpdateInfo = callable("get_update_info");
 const checkForUpdates = callable("check_for_updates");
 const setAutoUpdate = callable("set_auto_update");
@@ -194,7 +271,6 @@ const btn = {
 const Content = () => {
     const visible = useQuickAccessVisible();
     const [state, setState] = SP_REACT.useState(null);
-    const [services, setServices] = SP_REACT.useState([]);
     const [now, setNow] = SP_REACT.useState(Date.now());
     const [vol, setVol] = SP_REACT.useState(null);
     const volTimer = SP_REACT.useRef();
@@ -219,9 +295,6 @@ const Content = () => {
     SP_REACT.useEffect(() => {
         const id = window.setInterval(() => setNow(Date.now()), 250);
         return () => window.clearInterval(id);
-    }, []);
-    SP_REACT.useEffect(() => {
-        getServices().then(setServices).catch(() => setServices([]));
     }, []);
     const act = async (fn) => {
         await fn();
@@ -363,17 +436,7 @@ const Content = () => {
                         await selectPlayer(o.data);
                         refresh();
                     } }))))),
-        window.SP_REACT.createElement(DFL.PanelSection, { title: "Quick launch" }, services.length > 0 ? (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
-            window.SP_REACT.createElement(DFL.Focusable, { style: { display: "flex", gap: 6 }, "flow-children": "horizontal" }, services.map((s) => (window.SP_REACT.createElement(DFL.DialogButton, { key: s.key, style: { ...btn, height: 52, flexDirection: "column", gap: 3 }, onClick: async () => {
-                    const ok = await launch(s.app_id);
-                    toaster.toast({
-                        title: ok ? `Opening ${s.label}` : `Couldn't open ${s.label}`,
-                        body: ok ? "It will show up here once it starts playing." : "Check that the app is installed.",
-                        icon: serviceIcon(s.key),
-                    });
-                } },
-                window.SP_REACT.createElement("span", { style: { color: serviceColor(s.key), fontSize: 20 } }, serviceIcon(s.key)),
-                window.SP_REACT.createElement("span", { style: { fontSize: 10 } }, s.label))))))) : (window.SP_REACT.createElement("div", { style: { fontSize: 12, color: "#8b929a", padding: "0 0 8px" } }, "Install Spotify, YouTube Music or Cider (Apple Music) from Discover in Desktop Mode and they'll appear here. Any app that's playing music is picked up automatically."))),
+        window.SP_REACT.createElement(MusicApps, null),
         window.SP_REACT.createElement(UpdateSection, null)));
 };
 // ---------- own icon in the main Quick Access sidebar ----------

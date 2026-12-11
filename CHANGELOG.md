@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.0] - 2026-12-10
+
+- New: install Spotify, YouTube Music (YTMDesktop) and Apple Music (Cider) right from the panel, with a progress bar.
+- The "Quick launch" section is now "Music apps": each app shows Install or Open.
+
 ## [0.1.1] - 2026-12-10
 
 - Fixed: the ♪ and Decky plug icons duplicated in the sidebar every time it reopened.
