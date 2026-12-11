@@ -136,20 +136,33 @@ const overviewOf = (id) => {
 };
 const shortcutGameId = (id) => ((BigInt(id) << 32n) | 0x02000000n).toString();
 // Game Mode only shows windows that Steam launched, so each music app gets a
-// Steam shortcut (created once, reused afterwards) and is started through it.
-const ensureShortcut = async (a) => {
-    const saved = await getShortcutId(a.key);
-    if (saved && overviewOf(saved))
-        return saved;
-    const name = a.key === "apple" ? "Apple Music (Cider)" : a.label;
-    const exe = '"/usr/bin/flatpak"';
-    const args = `run ${a.app_id}`;
-    const id = await SteamClient.Apps.AddShortcut(name, exe, '"/usr/bin/"', args);
+// Steam shortcut (created once, repaired on every open) that runs it through
+// bin/launch-music.sh, which forces X11 and logs errors.
+const getLauncherPath = callable("get_launcher_path");
+const getLaunchStatus = callable("launch_status");
+const configureShortcut = (id, name, launcher, appId) => {
+    const dir = launcher.slice(0, launcher.lastIndexOf("/") + 1);
     SteamClient.Apps.SetShortcutName(id, name);
-    SteamClient.Apps.SetShortcutExe(id, exe);
-    SteamClient.Apps.SetShortcutStartDir(id, '"/usr/bin/"');
-    SteamClient.Apps.SetAppLaunchOptions(id, args);
-    await saveShortcutId(a.key, id);
+    SteamClient.Apps.SetShortcutExe(id, `"${launcher}"`);
+    SteamClient.Apps.SetShortcutStartDir(id, `"${dir}"`);
+    SteamClient.Apps.SetAppLaunchOptions(id, appId);
+    try {
+        SteamClient.Apps.SpecifyCompatTool(id, ""); // never run these through Proton
+    }
+    catch (e) {
+        console.warn("[Now Playing] couldn't clear compat tool", e);
+    }
+};
+const ensureShortcut = async (a) => {
+    const name = a.key === "apple" ? "Apple Music (Cider)" : a.label;
+    const launcher = await getLauncherPath();
+    let id = await getShortcutId(a.key);
+    if (!id || !overviewOf(id)) {
+        id = (await SteamClient.Apps.AddShortcut(name, `"${launcher}"`, a.app_id, ""));
+        await saveShortcutId(a.key, id);
+        await sleep(300);
+    }
+    configureShortcut(id, name, launcher, a.app_id);
     return id;
 };
 const openThroughSteam = async (a) => {
@@ -172,6 +185,7 @@ const MusicApps = () => {
     const [apps, setApps] = SP_REACT.useState(null);
     const busy = !!apps?.some((a) => a.install?.state === "installing");
     const prevStates = SP_REACT.useRef({});
+    const [launchErrors, setLaunchErrors] = SP_REACT.useState({});
     const load = SP_REACT.useCallback(async () => {
         try {
             const list = await getCatalog();
@@ -202,66 +216,93 @@ const MusicApps = () => {
             const installing = a.install?.state === "installing";
             const pct = a.install?.progress ?? 0;
             const needsSignIn = a.installed && a.signed_in === false;
-            return (window.SP_REACT.createElement(DFL.PanelSectionRow, { key: a.key },
-                window.SP_REACT.createElement(DFL.Focusable, { style: { display: "flex", alignItems: "center", gap: 10, padding: "4px 0" }, "flow-children": "horizontal" },
-                    window.SP_REACT.createElement("span", { style: { color: serviceColor(a.key), fontSize: 22, width: 24, display: "flex" } }, serviceIcon(a.key)),
-                    window.SP_REACT.createElement("div", { style: { flex: 1, minWidth: 0 } },
-                        window.SP_REACT.createElement("div", { style: { fontSize: 14, color: "#fff" } }, a.label),
-                        window.SP_REACT.createElement("div", { style: {
-                                fontSize: 11,
-                                color: a.install?.state === "error" ? "#ff8080" : "#8b929a",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                            } }, installing
-                            ? a.install?.message || "Installing…"
-                            : a.install?.state === "error"
-                                ? a.install.message
-                                : needsSignIn
-                                    ? "Not signed in yet"
-                                    : a.installed
-                                        ? a.signed_in
-                                            ? "Signed in"
-                                            : "Installed"
-                                        : a.note),
-                        installing && (window.SP_REACT.createElement("div", { style: { height: 3, borderRadius: 2, background: "rgba(255,255,255,0.15)", marginTop: 4 } },
+            return (window.SP_REACT.createElement("div", { key: a.key },
+                window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+                    window.SP_REACT.createElement(DFL.Focusable, { style: { display: "flex", alignItems: "center", gap: 10, padding: "4px 0" }, "flow-children": "horizontal" },
+                        window.SP_REACT.createElement("span", { style: { color: serviceColor(a.key), fontSize: 22, width: 24, display: "flex" } }, serviceIcon(a.key)),
+                        window.SP_REACT.createElement("div", { style: { flex: 1, minWidth: 0 } },
+                            window.SP_REACT.createElement("div", { style: { fontSize: 14, color: "#fff" } }, a.label),
                             window.SP_REACT.createElement("div", { style: {
-                                    height: "100%",
-                                    width: `${Math.max(3, pct)}%`,
-                                    borderRadius: 2,
-                                    background: serviceColor(a.key),
-                                    transition: "width 400ms ease",
-                                } })))),
-                    window.SP_REACT.createElement(DFL.DialogButton, { style: {
-                            ...btn,
-                            width: 84,
-                            height: 34,
-                            fontSize: 13,
-                            ...(needsSignIn ? { background: serviceColor(a.key), color: "#fff" } : {}),
-                        }, disabled: installing || (!a.installed && busy), onClick: async () => {
-                            if (a.installed) {
-                                const ok = await openThroughSteam(a);
-                                await markOpened(a.key);
-                                toaster.toast({
-                                    title: !ok
-                                        ? `Couldn't open ${a.label}`
-                                        : needsSignIn
-                                            ? `Sign in to ${a.label}`
-                                            : `Opening ${a.label}`,
-                                    body: !ok
-                                        ? "Try opening it from Desktop Mode once."
-                                        : needsSignIn
-                                            ? "Sign in in the app window, start some music, then press the Steam button to come back."
-                                            : "Press the Steam button to get back to your game. The music keeps playing.",
-                                    icon: serviceIcon(a.key),
-                                });
-                                setTimeout(load, 3000);
-                            }
-                            else {
-                                await installApp(a.key);
-                                load();
-                            }
-                        } }, installing ? `${pct}%` : !a.installed ? "Install" : needsSignIn ? "Sign in" : "Open"))));
+                                    fontSize: 11,
+                                    color: a.install?.state === "error" ? "#ff8080" : "#8b929a",
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                } }, installing
+                                ? a.install?.message || "Installing…"
+                                : a.install?.state === "error"
+                                    ? a.install.message
+                                    : needsSignIn
+                                        ? "Not signed in yet"
+                                        : a.installed
+                                            ? a.signed_in
+                                                ? "Signed in"
+                                                : "Installed"
+                                            : a.note),
+                            installing && (window.SP_REACT.createElement("div", { style: { height: 3, borderRadius: 2, background: "rgba(255,255,255,0.15)", marginTop: 4 } },
+                                window.SP_REACT.createElement("div", { style: {
+                                        height: "100%",
+                                        width: `${Math.max(3, pct)}%`,
+                                        borderRadius: 2,
+                                        background: serviceColor(a.key),
+                                        transition: "width 400ms ease",
+                                    } })))),
+                        window.SP_REACT.createElement(DFL.DialogButton, { style: {
+                                ...btn,
+                                width: 84,
+                                height: 34,
+                                fontSize: 13,
+                                ...(needsSignIn ? { background: serviceColor(a.key), color: "#fff" } : {}),
+                            }, disabled: installing || (!a.installed && busy), onClick: async () => {
+                                if (a.installed) {
+                                    const ok = await openThroughSteam(a);
+                                    await markOpened(a.key);
+                                    toaster.toast({
+                                        title: !ok
+                                            ? `Couldn't open ${a.label}`
+                                            : needsSignIn
+                                                ? `Sign in to ${a.label}`
+                                                : `Opening ${a.label}`,
+                                        body: !ok
+                                            ? "Try opening it from Desktop Mode once."
+                                            : needsSignIn
+                                                ? "Sign in in the app window, start some music, then press the Steam button to come back."
+                                                : "Press the Steam button to get back to your game. The music keeps playing.",
+                                        icon: serviceIcon(a.key),
+                                    });
+                                    setTimeout(load, 3000);
+                                    if (ok) {
+                                        setLaunchErrors((e) => ({ ...e, [a.key]: "" }));
+                                        await sleep(9000);
+                                        const st = await getLaunchStatus(a.app_id);
+                                        if (!st.running) {
+                                            const msg = st.log || "It closed right after starting.";
+                                            setLaunchErrors((e) => ({ ...e, [a.key]: msg }));
+                                            toaster.toast({
+                                                title: `${a.label} closed right after starting`,
+                                                body: msg.split("\n").slice(-1)[0],
+                                                icon: serviceIcon(a.key),
+                                            });
+                                        }
+                                    }
+                                }
+                                else {
+                                    await installApp(a.key);
+                                    load();
+                                }
+                            } }, installing ? `${pct}%` : !a.installed ? "Install" : needsSignIn ? "Sign in" : "Open"))),
+                launchErrors[a.key] && (window.SP_REACT.createElement("div", { style: {
+                        fontSize: 10,
+                        lineHeight: "13px",
+                        color: "#ffb3b3",
+                        background: "rgba(255,80,80,0.08)",
+                        borderRadius: 6,
+                        padding: "6px 8px",
+                        margin: "2px 0 6px",
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        fontFamily: "monospace",
+                    } }, launchErrors[a.key]))));
         }),
         window.SP_REACT.createElement("div", { style: { fontSize: 11, color: "#8b929a", padding: "4px 0 8px" } }, "Installed from Flathub. Any app playing music shows up above automatically.")));
 };

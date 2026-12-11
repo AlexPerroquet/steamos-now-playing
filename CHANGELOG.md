@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.1] - 2026-12-10
+
+- Fixed: Spotify, YouTube Music and Cider closed right after the Steam launch screen. They now start through a small launcher that runs them in X11 mode (needed in Game Mode) and never through Proton. Existing Steam shortcuts are repaired automatically the next time you tap Open.
+- New: if an app still closes on launch, the panel shows the error under that app so it can be fixed.
+
 ## [0.3.0] - 2026-12-10
 
 - Fixed: Open didn't show the app in Game Mode. Apps now open through Steam (a shortcut is added to your library once per app), so the window appears; press the Steam button to get back to your game while the music keeps playing.

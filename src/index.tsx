@@ -94,19 +94,35 @@ const overviewOf = (id: number) => {
 const shortcutGameId = (id: number) => ((BigInt(id) << 32n) | 0x02000000n).toString();
 
 // Game Mode only shows windows that Steam launched, so each music app gets a
-// Steam shortcut (created once, reused afterwards) and is started through it.
-const ensureShortcut = async (a: CatalogApp): Promise<number> => {
-  const saved = await getShortcutId(a.key);
-  if (saved && overviewOf(saved)) return saved;
-  const name = a.key === "apple" ? "Apple Music (Cider)" : a.label;
-  const exe = '"/usr/bin/flatpak"';
-  const args = `run ${a.app_id}`;
-  const id: number = await SteamClient.Apps.AddShortcut(name, exe, '"/usr/bin/"', args);
+// Steam shortcut (created once, repaired on every open) that runs it through
+// bin/launch-music.sh, which forces X11 and logs errors.
+const getLauncherPath = callable<[], string>("get_launcher_path");
+type LaunchStatus = { running: boolean; log: string };
+const getLaunchStatus = callable<[string], LaunchStatus>("launch_status");
+
+const configureShortcut = (id: number, name: string, launcher: string, appId: string) => {
+  const dir = launcher.slice(0, launcher.lastIndexOf("/") + 1);
   SteamClient.Apps.SetShortcutName(id, name);
-  SteamClient.Apps.SetShortcutExe(id, exe);
-  SteamClient.Apps.SetShortcutStartDir(id, '"/usr/bin/"');
-  SteamClient.Apps.SetAppLaunchOptions(id, args);
-  await saveShortcutId(a.key, id);
+  SteamClient.Apps.SetShortcutExe(id, `"${launcher}"`);
+  SteamClient.Apps.SetShortcutStartDir(id, `"${dir}"`);
+  SteamClient.Apps.SetAppLaunchOptions(id, appId);
+  try {
+    SteamClient.Apps.SpecifyCompatTool(id, ""); // never run these through Proton
+  } catch (e) {
+    console.warn("[Now Playing] couldn't clear compat tool", e);
+  }
+};
+
+const ensureShortcut = async (a: CatalogApp): Promise<number> => {
+  const name = a.key === "apple" ? "Apple Music (Cider)" : a.label;
+  const launcher = await getLauncherPath();
+  let id = await getShortcutId(a.key);
+  if (!id || !overviewOf(id)) {
+    id = (await SteamClient.Apps.AddShortcut(name, `"${launcher}"`, a.app_id, "")) as number;
+    await saveShortcutId(a.key, id);
+    await sleep(300);
+  }
+  configureShortcut(id, name, launcher, a.app_id);
   return id;
 };
 
@@ -130,6 +146,7 @@ const MusicApps: FC = () => {
   const [apps, setApps] = useState<CatalogApp[] | null>(null);
   const busy = !!apps?.some((a) => a.install?.state === "installing");
   const prevStates = useRef<Record<string, string | undefined>>({});
+  const [launchErrors, setLaunchErrors] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     try {
@@ -164,7 +181,8 @@ const MusicApps: FC = () => {
         const pct = a.install?.progress ?? 0;
         const needsSignIn = a.installed && a.signed_in === false;
         return (
-          <PanelSectionRow key={a.key}>
+          <div key={a.key}>
+          <PanelSectionRow>
             <Focusable
               style={{ display: "flex", alignItems: "center", gap: 10, padding: "4px 0" }}
               flow-children="horizontal"
@@ -236,6 +254,20 @@ const MusicApps: FC = () => {
                       icon: serviceIcon(a.key),
                     });
                     setTimeout(load, 3000);
+                    if (ok) {
+                      setLaunchErrors((e) => ({ ...e, [a.key]: "" }));
+                      await sleep(9000);
+                      const st = await getLaunchStatus(a.app_id);
+                      if (!st.running) {
+                        const msg = st.log || "It closed right after starting.";
+                        setLaunchErrors((e) => ({ ...e, [a.key]: msg }));
+                        toaster.toast({
+                          title: `${a.label} closed right after starting`,
+                          body: msg.split("\n").slice(-1)[0],
+                          icon: serviceIcon(a.key),
+                        });
+                      }
+                    }
                   } else {
                     await installApp(a.key);
                     load();
@@ -246,6 +278,25 @@ const MusicApps: FC = () => {
               </DialogButton>
             </Focusable>
           </PanelSectionRow>
+          {launchErrors[a.key] && (
+            <div
+              style={{
+                fontSize: 10,
+                lineHeight: "13px",
+                color: "#ffb3b3",
+                background: "rgba(255,80,80,0.08)",
+                borderRadius: 6,
+                padding: "6px 8px",
+                margin: "2px 0 6px",
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+                fontFamily: "monospace",
+              }}
+            >
+              {launchErrors[a.key]}
+            </div>
+          )}
+          </div>
         );
       })}
       <div style={{ fontSize: 11, color: "#8b929a", padding: "4px 0 8px" }}>

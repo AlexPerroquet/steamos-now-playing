@@ -45,6 +45,8 @@ FLATHUB_REPO = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 
 PLUGIN_DIR = os.path.dirname(os.path.realpath(__file__))
 BIN = os.path.join(PLUGIN_DIR, "bin", "now-playing-backend")
+LAUNCHER = os.path.join(PLUGIN_DIR, "bin", "launch-music.sh")
+APP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 SETTINGS = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
 
 
@@ -278,6 +280,8 @@ class Plugin:
                         shutil.copy2(os.path.join(root, fn), staged)
                         os.replace(staged, dest)  # atomic, safe even for the running binary
         os.chmod(BIN, 0o755)
+        if os.path.exists(LAUNCHER):
+            os.chmod(LAUNCHER, 0o755)
 
     async def _check(self, install: bool):
         current = _current_version()
@@ -368,6 +372,33 @@ class Plugin:
                 "signed_in": signed,
             })
         return out
+
+    async def get_launcher_path(self):
+        if os.path.exists(LAUNCHER):
+            os.chmod(LAUNCHER, 0o755)
+        return LAUNCHER
+
+    async def launch_status(self, app_id: str):
+        """Is the app still running after launch, and the end of its log."""
+        if not APP_ID_RE.match(app_id or ""):
+            return {"running": False, "log": ""}
+        proc = await asyncio.create_subprocess_exec(
+            "pgrep", "-f", f"flatpak run .*{re.escape(app_id)}|bwrap .*{re.escape(app_id)}",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, env=_system_env())
+        running = (await proc.wait()) == 0
+        tail = ""
+        try:
+            with open(f"/tmp/now-playing-{app_id}.log", errors="ignore") as f:
+                lines = [l.strip() for l in f.read().splitlines()[-40:]]
+            # last run only, skip noisy lines
+            if any(l.startswith("=== ") and "starting" in l for l in lines):
+                start = max(i for i, l in enumerate(lines) if l.startswith("=== ") and "starting" in l)
+                lines = lines[start:]
+            useful = [l for l in lines if l and "gameoverlayrenderer" not in l]
+            tail = "\n".join(useful[-8:])[-600:]
+        except FileNotFoundError:
+            tail = "No log yet: the launcher never ran."
+        return {"running": running, "log": tail}
 
     async def get_shortcut(self, key: str):
         return _load_settings().get("shortcuts", {}).get(key)
@@ -488,6 +519,8 @@ class Plugin:
 
     async def _main(self):
         self._set(current=_current_version())
+        if os.path.exists(LAUNCHER):
+            os.chmod(LAUNCHER, 0o755)
         await self._ensure()
         self.update_task = asyncio.get_event_loop().create_task(self._update_loop())
         decky.logger.info(f"Now Playing v{_current_version()} started")
