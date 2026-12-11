@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.2] - 2026-12-11
+
+- The last launch error now stays visible under each app, even after the sidebar closes while the app starts.
+
 ## [0.3.1] - 2026-12-10
 
 - Fixed: Spotify, YouTube Music and Cider closed right after the Steam launch screen. They now start through a small launcher that runs them in X11 mode (needed in Game Mode) and never through Proton. Existing Steam shortcuts are repaired automatically the next time you tap Open.

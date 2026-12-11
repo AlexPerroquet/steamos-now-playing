@@ -199,6 +199,19 @@ const MusicApps = () => {
                 prevStates.current[a.key] = now;
             }
             setApps(list);
+            // Show the last failed launch for each installed app, even after the
+            // sidebar was closed while the app was starting.
+            const errs = {};
+            for (const a of list.filter((x) => x.installed)) {
+                try {
+                    const st = await getLaunchStatus(a.app_id);
+                    const m = /exited with code (\d+)/.exec(st.log);
+                    if (!st.running && m && m[1] !== "0")
+                        errs[a.key] = st.log;
+                }
+                catch { }
+            }
+            setLaunchErrors(errs);
         }
         catch {
             setApps([]);

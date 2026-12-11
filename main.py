@@ -395,7 +395,7 @@ class Plugin:
                 start = max(i for i, l in enumerate(lines) if l.startswith("=== ") and "starting" in l)
                 lines = lines[start:]
             useful = [l for l in lines if l and "gameoverlayrenderer" not in l]
-            tail = "\n".join(useful[-8:])[-600:]
+            tail = "\n".join(useful[-12:])[-900:]
         except FileNotFoundError:
             tail = "No log yet: the launcher never ran."
         return {"running": running, "log": tail}
