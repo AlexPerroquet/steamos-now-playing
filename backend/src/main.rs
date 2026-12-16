@@ -383,6 +383,100 @@ fn percent_decode(s: &str) -> String {
 /// so the music app starts natively (a real Linux program, never Proton) and in
 /// X11 mode, which Chromium/Electron apps need in Game Mode. Anything after the
 /// app id (for example `# %command%` from the launch options) is ignored.
+/// The Steam app ID of the shortcut that launched us. Steam starts every app
+/// under a "reaper" process whose command line contains `SteamLaunch AppId=N`
+/// (Game Mode's display manager reads the same thing).
+fn shortcut_appid() -> Option<u32> {
+    let mut pid = std::process::id();
+    for _ in 0..16 {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let after = &stat[stat.rfind(')')? + 2..];
+        let ppid: u32 = after.split_whitespace().nth(1)?.parse().ok()?;
+        if ppid <= 1 {
+            break;
+        }
+        if let Ok(cmd) = std::fs::read(format!("/proc/{ppid}/cmdline")) {
+            let line = String::from_utf8_lossy(&cmd).replace('\0', " ");
+            if let Some(i) = line.find("AppId=") {
+                let digits: String = line[i + 6..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(v) = digits.parse::<u32>() {
+                    if v != 0 {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+        pid = ppid;
+    }
+    for key in ["STEAM_COMPAT_APP_ID", "SteamAppId"] {
+        if let Some(v) = std::env::var(key).ok().and_then(|v| v.parse::<u32>().ok()).filter(|v| *v != 0) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Window class names (lower case) used by each music app.
+fn window_classes(app: &str) -> Vec<String> {
+    let mut v = vec![app.rsplit('.').next().unwrap_or(app).to_lowercase()];
+    let a = app.to_lowercase();
+    if a.contains("spotify") {
+        v.push("spotify".into());
+    }
+    if a.contains("ytm") || a.contains("youtube") {
+        v.extend(["youtube music".into(), "youtube-music".into(), "ytmdesktop".into(), "ytm".into()]);
+    }
+    if a.contains("cider") {
+        v.push("cider".into());
+    }
+    v
+}
+
+/// Put `STEAM_GAME = appid` on the app's windows so Game Mode (gamescope)
+/// treats them as the running shortcut's windows and shows them.
+/// Returns how many windows were newly tagged.
+fn tag_windows(classes: &[String], appid: u32) -> Result<usize, String> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+    let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
+    let root = conn.setup().roots[screen].root;
+    let steam = conn.intern_atom(false, b"STEAM_GAME").map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?.atom;
+    let mut tagged = 0;
+    let mut stack = vec![(root, 0u8)];
+    while let Some((w, depth)) = stack.pop() {
+        if depth > 0 {
+            let class = conn
+                .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.value).replace('\0', " ").to_lowercase())
+                .unwrap_or_default();
+            if !class.trim().is_empty() && classes.iter().any(|c| class.contains(c.as_str())) {
+                let current = conn
+                    .get_property(false, w, steam, AtomEnum::CARDINAL, 0, 1)
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                    .and_then(|r| r.value32().and_then(|mut it| it.next()));
+                if current != Some(appid) {
+                    conn.change_property32(PropMode::REPLACE, w, steam, AtomEnum::CARDINAL, &[appid])
+                        .map_err(|e| e.to_string())?;
+                    tagged += 1;
+                }
+            }
+        }
+        if depth < 3 {
+            if let Ok(tree) = conn.query_tree(w).map_err(|e| e.to_string()).and_then(|c| c.reply().map_err(|e| e.to_string())) {
+                for child in tree.children {
+                    stack.push((child, depth + 1));
+                }
+            }
+        }
+    }
+    conn.flush().map_err(|e| e.to_string())?;
+    Ok(tagged)
+}
+
 fn flatpak_running(flatpak: &str, app: &str) -> bool {
     Command::new(flatpak)
         .args(["ps", "--columns=application"])
@@ -433,6 +527,39 @@ fn launch_mode(args: &[String]) -> i32 {
             if !flatpak_running(&flatpak, app) {
                 break;
             }
+        }
+    }
+
+    // Tag the app's windows with the shortcut's Steam app ID for as long as
+    // this launcher runs, so Game Mode shows them.
+    match shortcut_appid() {
+        Some(appid) => {
+            let _ = writeln!(log, "Steam app id {appid}: tagging {app} windows so Game Mode shows them");
+            let classes = window_classes(app);
+            let mut tlog = log.try_clone().ok();
+            std::thread::spawn(move || {
+                let mut reported_error = false;
+                loop {
+                    match tag_windows(&classes, appid) {
+                        Ok(n) if n > 0 => {
+                            if let Some(l) = tlog.as_mut() {
+                                let _ = writeln!(l, "tagged {n} window(s) with Steam app id {appid}");
+                            }
+                        }
+                        Err(e) if !reported_error => {
+                            reported_error = true;
+                            if let Some(l) = tlog.as_mut() {
+                                let _ = writeln!(l, "window tagging failed: {e}");
+                            }
+                        }
+                        _ => {}
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                }
+            });
+        }
+        None => {
+            let _ = writeln!(log, "no Steam app id found (not started from a Steam shortcut?)");
         }
     }
 

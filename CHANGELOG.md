@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.6] - 2026-12-16
+
+- Fixed: the app ran but its window never appeared in Game Mode. Game Mode only shows windows tagged with the Steam app ID of a running shortcut, and these apps detach from the shortcut. The launcher now tags the app's windows (`STEAM_GAME`) with the shortcut's app ID while it runs.
+
 ## [0.3.5] - 2026-12-16
 
 - Fixed: Spotify and YouTube Music started, then got closed by Steam a moment later. Their `flatpak run` returns early while the app keeps running, and Steam closed everything once the launcher exited. The launcher now stays open for as long as the app runs.
