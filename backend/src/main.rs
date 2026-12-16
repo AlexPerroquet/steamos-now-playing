@@ -383,6 +383,15 @@ fn percent_decode(s: &str) -> String {
 /// so the music app starts natively (a real Linux program, never Proton) and in
 /// X11 mode, which Chromium/Electron apps need in Game Mode. Anything after the
 /// app id (for example `# %command%` from the launch options) is ignored.
+fn flatpak_running(flatpak: &str, app: &str) -> bool {
+    Command::new(flatpak)
+        .args(["ps", "--columns=application"])
+        .stderr(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == app))
+        .unwrap_or(false)
+}
+
 fn launch_mode(args: &[String]) -> i32 {
     let Some(app) = args.get(2) else { return 2 };
     if app.is_empty() || !app.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') {
@@ -415,24 +424,13 @@ fn launch_mode(args: &[String]) -> i32 {
     // running in the background (no window, e.g. started outside Steam), a new
     // launch just hands over to it and exits, so nothing shows in Game Mode.
     // Close the hidden copy first so this one opens with a visible window.
-    let running = Command::new(&flatpak)
-        .args(["ps", "--columns=application"])
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == app.as_str()))
-        .unwrap_or(false);
+    let running = flatpak_running(&flatpak, app);
     if running {
         let _ = writeln!(log, "{app} was already running in the background; restarting it so its window shows");
         let _ = Command::new(&flatpak).args(["kill", app.as_str()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         for _ in 0..20 {
             std::thread::sleep(std::time::Duration::from_millis(250));
-            let still = Command::new(&flatpak)
-                .args(["ps", "--columns=application"])
-                .stderr(Stdio::null())
-                .output()
-                .map(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == app.as_str()))
-                .unwrap_or(false);
-            if !still {
+            if !flatpak_running(&flatpak, app) {
                 break;
             }
         }
@@ -455,6 +453,15 @@ fn launch_mode(args: &[String]) -> i32 {
             127
         }
     };
+    // Some apps leave `flatpak run` early while the app keeps running. Steam
+    // treats the shortcut as finished when this process exits and then closes
+    // everything it started, so stay alive for as long as the app runs.
+    if code == 0 && flatpak_running(&flatpak, app) {
+        let _ = writeln!(log, "=== {} {app} keeps running after flatpak run returned; staying open with it", now());
+        while flatpak_running(&flatpak, app) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
     let _ = writeln!(log, "=== {} {app} exited with code {code}", now());
     code
 }

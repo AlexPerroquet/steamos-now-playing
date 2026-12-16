@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.5] - 2026-12-16
+
+- Fixed: Spotify and YouTube Music started, then got closed by Steam a moment later. Their `flatpak run` returns early while the app keeps running, and Steam closed everything once the launcher exited. The launcher now stays open for as long as the app runs.
+- The Log button's "Running / Not running" now asks Flatpak directly, so it's accurate.
+
 ## [0.3.4] - 2026-12-16
 
 - Fixed: Open could flash the Steam launch screen and return when the app was already running in the background without a window (these apps only allow one copy). The hidden copy is now closed first, so the app opens with its window.

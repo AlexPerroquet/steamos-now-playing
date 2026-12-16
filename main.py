@@ -382,10 +382,19 @@ class Plugin:
         """Is the app still running after launch, and the end of its log."""
         if not APP_ID_RE.match(app_id or ""):
             return {"running": False, "log": ""}
-        proc = await asyncio.create_subprocess_exec(
-            "pgrep", "-f", f"flatpak run .*{re.escape(app_id)}|bwrap .*{re.escape(app_id)}",
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, env=_system_env())
-        running = (await proc.wait()) == 0
+        # Ask Flatpak as the normal user (app instances are per user).
+        u = _user()
+        kwargs = {"user": u.pw_uid, "group": u.pw_gid} if (os.getuid() == 0 and u) else {}
+        running = False
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "flatpak", "ps", "--columns=application",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                env=_env(), cwd="/", **kwargs)
+            out, _ = await asyncio.wait_for(proc.communicate(), 5)
+            running = any(l.strip() == app_id for l in out.decode(errors="ignore").splitlines())
+        except Exception as e:
+            decky.logger.debug(f"flatpak ps failed: {e}")
         tail = ""
         try:
             with open(f"/tmp/now-playing-{app_id}.log", errors="ignore") as f:
