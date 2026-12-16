@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.4] - 2026-12-16
+
+- Fixed: Open could flash the Steam launch screen and return when the app was already running in the background without a window (these apps only allow one copy). The hidden copy is now closed first, so the app opens with its window.
+- New: a Log button under each installed app shows its last launch, even when nothing went wrong.
+- Releases now publish automatically when the version changes on main.
+
 ## [0.3.3] - 2026-12-11
 
 - Fixed: apps failed with "flatpak: No such file or directory" because recent Steam versions run non-Steam shortcuts through Proton. Shortcuts now start the plugin's own native launcher through the launch options, which runs before (and instead of) Proton. Existing shortcuts are repaired the next time you tap Open.

@@ -59,7 +59,9 @@ Every release has its own version number (`vMAJOR.MINOR.PATCH`), kept in sync in
 `package.json`, `backend/Cargo.toml` and `CHANGELOG.md`.
 
     ./scripts/bump-version.sh 0.2.0
-    git push && git push --tags
+    git push
 
-Pushing the tag builds everything on GitHub and publishes `now-playing-v0.2.0.zip`
-as a release. The build stops if the tag and the version numbers don't match.
+When the version in `package.json` changes on `main`, GitHub builds everything,
+creates the `v0.2.0` tag and publishes `now-playing-v0.2.0.zip` as a release.
+(Pushing a `v0.2.0` tag yourself works too.) The build stops if the version
+numbers don't match.

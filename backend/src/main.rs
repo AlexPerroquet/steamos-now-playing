@@ -411,6 +411,33 @@ fn launch_mode(args: &[String]) -> i32 {
     );
     let out = log.try_clone().map(Stdio::from).unwrap_or(Stdio::null());
     let err = log.try_clone().map(Stdio::from).unwrap_or(Stdio::null());
+    // Spotify, YTMDesktop and Cider only allow one copy. If one is already
+    // running in the background (no window, e.g. started outside Steam), a new
+    // launch just hands over to it and exits, so nothing shows in Game Mode.
+    // Close the hidden copy first so this one opens with a visible window.
+    let running = Command::new(&flatpak)
+        .args(["ps", "--columns=application"])
+        .stderr(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == app.as_str()))
+        .unwrap_or(false);
+    if running {
+        let _ = writeln!(log, "{app} was already running in the background; restarting it so its window shows");
+        let _ = Command::new(&flatpak).args(["kill", app.as_str()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let still = Command::new(&flatpak)
+                .args(["ps", "--columns=application"])
+                .stderr(Stdio::null())
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == app.as_str()))
+                .unwrap_or(false);
+            if !still {
+                break;
+            }
+        }
+    }
+
     let mut cmd = Command::new(&flatpak);
     cmd.args(["run", "--nosocket=wayland", "--socket=x11", app.as_str(), "--ozone-platform=x11"])
         .env_remove("WAYLAND_DISPLAY")

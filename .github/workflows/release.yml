@@ -1,9 +1,13 @@
 name: Release
 
-# Push a tag like v0.2.0 to build and publish a versioned release.
+# Publishes a versioned release when either:
+#  - a tag like v0.2.0 is pushed, or
+#  - the version in package.json changes on main (the tag is created for you).
 on:
   push:
     tags: ["v*.*.*"]
+    branches: [main]
+    paths: ["package.json"]
 
 permissions:
   contents: write
@@ -14,22 +18,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check the tag matches the version in package.json
+      - name: Work out the release tag
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$(node -p "require('./package.json').version")"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" != "tag" ] && gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check the tag matches the version in package.json
+        if: steps.meta.outputs.skip != 'true'
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          TAG="${RELEASE_TAG#v}"
           PKG=$(node -p "require('./package.json').version")
           CARGO=$(grep -m1 '^version' backend/Cargo.toml | cut -d'"' -f2)
           echo "tag=$TAG package.json=$PKG Cargo.toml=$CARGO"
           [ "$TAG" = "$PKG" ] && [ "$TAG" = "$CARGO" ] || { echo "::error::Version mismatch. Run: ./scripts/bump-version.sh $TAG"; exit 1; }
 
       - uses: actions/setup-node@v4
+        if: steps.meta.outputs.skip != 'true'
         with:
           node-version: 22
       - name: Build sidebar panel
+        if: steps.meta.outputs.skip != 'true'
         run: npm ci && npm run build
 
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.meta.outputs.skip != 'true'
       - name: Build Rust backend (glibc 2.31 baseline, runs on any SteamOS)
+        if: steps.meta.outputs.skip != 'true'
         run: |
           pip install ziglang
           cargo install --locked cargo-zigbuild
@@ -38,21 +65,26 @@ jobs:
           chmod +x ../bin/now-playing-backend
 
       - name: Package
+        if: steps.meta.outputs.skip != 'true'
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
           mkdir -p pkg/now-playing/dist
           cp -r main.py plugin.json package.json README.md LICENSE CHANGELOG.md bin pkg/now-playing/
           cp dist/index.js pkg/now-playing/dist/
-          cd pkg && zip -qr "../now-playing-${GITHUB_REF_NAME}.zip" now-playing
-          cd .. && sha256sum "now-playing-${GITHUB_REF_NAME}.zip" > "now-playing-${GITHUB_REF_NAME}.zip.sha256"
+          cd pkg && zip -qr "../now-playing-${RELEASE_TAG}.zip" now-playing
+          cd .. && sha256sum "now-playing-${RELEASE_TAG}.zip" > "now-playing-${RELEASE_TAG}.zip.sha256"
 
       - name: Publish release
+        if: steps.meta.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          NOTES=$(awk "/^## \\[${GITHUB_REF_NAME#v}\\]/{f=1;next} /^## \\[/{f=0} f" CHANGELOG.md)
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "now-playing-${GITHUB_REF_NAME}.zip" "now-playing-${GITHUB_REF_NAME}.zip.sha256" --clobber
+          NOTES=$(awk "/^## \\[${RELEASE_TAG#v}\\]/{f=1;next} /^## \\[/{f=0} f" CHANGELOG.md)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "now-playing-${RELEASE_TAG}.zip" "now-playing-${RELEASE_TAG}.zip.sha256" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "now-playing-${GITHUB_REF_NAME}.zip" "now-playing-${GITHUB_REF_NAME}.zip.sha256" \
-              --title "Now Playing ${GITHUB_REF_NAME}" --notes "${NOTES:-Release ${GITHUB_REF_NAME}}"
+            gh release create "$RELEASE_TAG" "now-playing-${RELEASE_TAG}.zip" "now-playing-${RELEASE_TAG}.zip.sha256" \
+              --target "$GITHUB_SHA" --title "Now Playing ${RELEASE_TAG}" --notes "${NOTES:-Release ${RELEASE_TAG}}"
           fi

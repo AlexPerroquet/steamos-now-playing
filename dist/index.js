@@ -191,6 +191,7 @@ const MusicApps = () => {
     const busy = !!apps?.some((a) => a.install?.state === "installing");
     const prevStates = SP_REACT.useRef({});
     const [launchErrors, setLaunchErrors] = SP_REACT.useState({});
+    const [openLogs, setOpenLogs] = SP_REACT.useState({});
     const load = SP_REACT.useCallback(async () => {
         try {
             const list = await getCatalog();
@@ -309,6 +310,34 @@ const MusicApps = () => {
                                     load();
                                 }
                             } }, installing ? `${pct}%` : !a.installed ? "Install" : needsSignIn ? "Sign in" : "Open"))),
+                a.installed && (window.SP_REACT.createElement(DFL.Focusable, { style: { display: "flex", justifyContent: "flex-end", margin: "-2px 0 4px" } },
+                    window.SP_REACT.createElement(DFL.DialogButton, { style: { minWidth: 0, width: "auto", padding: "2px 10px", fontSize: 10, height: 22 }, onClick: async () => {
+                            if (openLogs[a.key] !== undefined) {
+                                setOpenLogs((l) => {
+                                    const n = { ...l };
+                                    delete n[a.key];
+                                    return n;
+                                });
+                                return;
+                            }
+                            const st = await getLaunchStatus(a.app_id);
+                            setOpenLogs((l) => ({
+                                ...l,
+                                [a.key]: (st.running ? "Running now\n" : "Not running\n") + (st.log || "No log yet."),
+                            }));
+                        } }, openLogs[a.key] !== undefined ? "Hide log" : "Log"))),
+                openLogs[a.key] !== undefined && !launchErrors[a.key] && (window.SP_REACT.createElement("div", { style: {
+                        fontSize: 10,
+                        lineHeight: "13px",
+                        color: "#c7d0da",
+                        background: "rgba(255,255,255,0.05)",
+                        borderRadius: 6,
+                        padding: "6px 8px",
+                        margin: "0 0 6px",
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        fontFamily: "monospace",
+                    } }, openLogs[a.key])),
                 launchErrors[a.key] && (window.SP_REACT.createElement("div", { style: {
                         fontSize: 10,
                         lineHeight: "13px",
