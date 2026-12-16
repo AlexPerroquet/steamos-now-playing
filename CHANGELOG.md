@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.7] - 2026-12-16
+
+- Fixed: Spotify and YouTube Music opened bigger than the screen in Game Mode. The launcher now resizes the app's main window to exactly the screen size.
+- The panel explains how to give an app a controller layout (Steam's "Web Browser" template).
+
 ## [0.3.6] - 2026-12-16
 
 - Fixed: the app ran but its window never appeared in Game Mode. Game Mode only shows windows tagged with the Steam app ID of a running shortcut, and these apps detach from the shortcut. The launcher now tags the app's windows (`STEAM_GAME`) with the shortcut's app ID while it runs.

@@ -437,10 +437,18 @@ fn window_classes(app: &str) -> Vec<String> {
 /// Returns how many windows were newly tagged.
 fn tag_windows(classes: &[String], appid: u32) -> Result<usize, String> {
     use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
+    use x11rb::protocol::xproto::{AtomEnum, ConfigureWindowAux, ConnectionExt, PropMode};
     use x11rb::wrapper::ConnectionExt as _;
     let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
     let root = conn.setup().roots[screen].root;
+    // Game Mode's screen size; the apps open at whatever size they last used
+    // on the desktop, so they're made to fill the screen exactly.
+    let (sw, sh) = conn
+        .get_geometry(root)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|g| (g.width as u32, g.height as u32))
+        .unwrap_or((conn.setup().roots[screen].width_in_pixels as u32, conn.setup().roots[screen].height_in_pixels as u32));
     let steam = conn.intern_atom(false, b"STEAM_GAME").map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?.atom;
     let mut tagged = 0;
     let mut stack = vec![(root, 0u8)];
@@ -462,6 +470,15 @@ fn tag_windows(classes: &[String], appid: u32) -> Result<usize, String> {
                     conn.change_property32(PropMode::REPLACE, w, steam, AtomEnum::CARDINAL, &[appid])
                         .map_err(|e| e.to_string())?;
                     tagged += 1;
+                }
+                // Fit big windows (the main app window) to the screen. Small
+                // ones such as menus and tooltips are left alone.
+                if let Some(g) = conn.get_geometry(w).ok().and_then(|c| c.reply().ok()) {
+                    let (gw, gh) = (g.width as u32, g.height as u32);
+                    let is_main = gw >= 400 && gh >= 300;
+                    if is_main && (gw != sw || gh != sh || g.x != 0 || g.y != 0) {
+                        let _ = conn.configure_window(w, &ConfigureWindowAux::new().x(0).y(0).width(sw).height(sh));
+                    }
                 }
             }
         }

@@ -360,6 +360,10 @@ const MusicApps: FC = () => {
       })}
       <div style={{ fontSize: 11, color: "#8b929a", padding: "4px 0 8px" }}>
         Installed from Flathub. Any app playing music shows up above automatically.
+        <br />
+        <br />
+        Controller in an app: press the Steam button → Controller settings → Edit layout → Templates →
+        Web Browser (once per app).
       </div>
     </PanelSection>
   );

@@ -351,7 +351,11 @@ const MusicApps = () => {
                         fontFamily: "monospace",
                     } }, launchErrors[a.key]))));
         }),
-        window.SP_REACT.createElement("div", { style: { fontSize: 11, color: "#8b929a", padding: "4px 0 8px" } }, "Installed from Flathub. Any app playing music shows up above automatically.")));
+        window.SP_REACT.createElement("div", { style: { fontSize: 11, color: "#8b929a", padding: "4px 0 8px" } },
+            "Installed from Flathub. Any app playing music shows up above automatically.",
+            window.SP_REACT.createElement("br", null),
+            window.SP_REACT.createElement("br", null),
+            "Controller in an app: press the Steam button \u2192 Controller settings \u2192 Edit layout \u2192 Templates \u2192 Web Browser (once per app).")));
 };
 const getUpdateInfo = callable("get_update_info");
 const checkForUpdates = callable("check_for_updates");
